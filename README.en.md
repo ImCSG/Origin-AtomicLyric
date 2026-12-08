@@ -16,6 +16,7 @@ Download: [Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyr
 **Stability**
 
 - CSGv7: fixes "the island appears then disappears". Hooking `MediaController.getMetadata()/getPlaybackState()` and calling those same methods inside the callback caused infinite recursion and a `StackOverflowError` that killed the island process. A thread-local re-entry guard fixes it.
+- CSGv7: fixes the known QQ Music bug where a track change kept the previous song's lyrics and turned the title into a lyric line. The lyric document is now checked against the media metadata; on mismatch the old lyrics are cleared and re-fetched.
 
 **Lyrics correctness**
 
