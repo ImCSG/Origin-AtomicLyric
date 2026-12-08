@@ -731,7 +731,11 @@ public final class IslandProcessHooks {
         }
         String album = NowPlaying.album == null ? "" : NowPlaying.album;
         String docTitle = SuperLyricSource.docTitle();
-        boolean docMatch = docTitle.isEmpty() || title.isEmpty() || loosely(title, docTitle);
+        // Some hosts put the current lyric line into the document title, so it
+        // cannot be trusted for track matching.
+        boolean docTitleSuspect = !docTitle.isEmpty() && isLyricText(docTitle, cur, "");
+        boolean docMatch = docTitle.isEmpty() || title.isEmpty() || docTitleSuspect
+                || loosely(title, docTitle);
         if (!title.isEmpty() && !title.equals(lineTrack)) {
             lineTrack = title;
             trackChangedAt = SystemClock.elapsedRealtime();
@@ -742,13 +746,15 @@ public final class IslandProcessHooks {
         if (lineStale && SystemClock.elapsedRealtime() > lineStaleUntil) {
             lineStale = false;
         }
-        if (!docMatch && trackChangedAt > 0
+        if (!docMatch && !docTitleSuspect && trackChangedAt > 0
                 && SystemClock.elapsedRealtime() - trackChangedAt > 6000L) {
             Dump.line("SL doc mismatch kick [" + shortOf(title) + "] vs [" + shortOf(docTitle) + "]");
             trackChangedAt = 0;
             SuperLyricSource.kick();
         }
-        boolean blank = lineStale || !docMatch;
+        long sinceChange = trackChangedAt > 0
+                ? SystemClock.elapsedRealtime() - trackChangedAt : Long.MAX_VALUE;
+        boolean blank = lineStale || (!docMatch && sinceChange < 3000L);
         String line = blank ? "" : currentLine();
         String next = blank ? "" : nextLine();
         boolean on = Config.enabled() && (!line.isEmpty() || !title.isEmpty());
