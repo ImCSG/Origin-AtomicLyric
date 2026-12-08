@@ -1,10 +1,47 @@
-# Origin AtomicLyric — Maintenance Discontinued
+# Origin AtomicLyric — Community Fork (CSGv)
 
-> Due to limited time for personal matters, development and maintenance of this module are discontinued effective immediately. No further issue reports or compatibility requests will be accepted.
+> This is the downstream fork maintained by bilibilicsg.
 >
-> This is an LSPosed module. Its source code is fully available on GitHub under GPL-3.0. Anyone is free to fetch, modify, build and redistribute it; further use and maintenance are the responsibility of the user.
->
-> Thank you for the feedback and support during its lifetime.
+> - Fork: https://github.com/bilibilicsg/Origin-AtomicLyric
+> - Upstream (original author ENDDREAM-ZM): https://github.com/ENDDREAM-ZM/Origin-AtomicLyric
+> - Based on upstream 1.0.2. Fixes tracks showing the previous song's lyrics, lyrics stuck on the first line, and the island process being killed repeatedly. Adds title/artist/progress support for Kugou, Kugou Lite, NetEase Cloud Music and QQ Music.
+> - Upstream is no longer maintained. Downloads, issues and updates live in this fork.
+
+## Latest: 1.0.2-CSGv7
+
+Download: [Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv7)
+
+### Changes since upstream 1.0.2
+
+**Stability**
+
+- CSGv7: fixes "the island appears then disappears". Hooking `MediaController.getMetadata()/getPlaybackState()` and calling those same methods inside the callback caused infinite recursion and a `StackOverflowError` that killed the island process. A thread-local re-entry guard fixes it.
+
+**Lyrics correctness**
+
+- CSGv3: clears the lyric slot on track change so the previous song never keeps scrolling.
+- CSGv4: polls playback state every 500 ms to restore progress after a track change.
+- CSGv5: reads playback position in-process and broadcasts it, instead of trusting frozen system callbacks.
+- CSGv6/CSGv9: supports Kugou, Kugou Lite, NetEase Cloud Music, QQ Music and more, adopting whichever app is actually playing.
+
+**Display**
+
+- The right lyric slot keeps a fixed width; text no longer expands in stutter-steps from the right edge.
+- Title and artist prefer media-session metadata and the persistent notification, reducing "title turns into a lyric line".
+- On track change the line is briefly blanked until SuperLyric delivers the new lyrics.
+
+### Known issues
+
+- QQ Music lyrics need the upstream SuperLyric QQ adaptation (4.2-dsh2 or newer). With the stock SuperLyric, QQ Music may show no lyrics.
+- A few music apps put lyric lines into their notification title. The module filters most of them but may miss some; logs are welcome.
+- LSPosed must have both this module and SuperLyric enabled, and the phone must be rebooted.
+
+### Install
+
+1. Install `OriginAtomicLyric-1.0.2-CSGv7.apk`.
+2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
+3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) too (use a 4.2-dsh build for Kugou/QQ title fixes).
+4. **Reboot the phone** so the island process loads the new module.
 
 ---
 
@@ -26,9 +63,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ENDDREAM-ZM/Origin-AtomicLyric/releases"><strong>Download</strong></a> ·
+  <a href="https://github.com/bilibilicsg/Origin-AtomicLyric/releases"><strong>Download</strong></a> ·
   <a href="#preview">Screenshots</a> ·
-  <a href="https://github.com/ENDDREAM-ZM/Origin-AtomicLyric/issues">Issues</a>
+  <a href="https://github.com/bilibilicsg/Origin-AtomicLyric/issues">Issues</a>
 </p>
 
 ---
@@ -73,18 +110,19 @@ Click an image to view the original. Screenshots come from different devices and
 
 ## Quick start
 
-1. Install the `Origin-AtomicLyric` APK.
-2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`; no manual selection is needed.
+1. Install `OriginAtomicLyric-1.0.2-CSGv7.apk`.
+2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
 3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) in LSPosed.
-4. Tap the restart button in the top-right corner of the home page to restart the island component once.
+4. **Reboot the phone** (or tap the restart button on the home page to restart the island component).
 5. Play music and adjust the island layout and typography as needed.
 
 ## Compatibility
 
-- System: OriginOS 5/6/7
+- System: OriginOS 5/6/7 (tested on OriginOS 7)
 - ABI: arm64-v8a
 - Support: Android 15 and above
 - Framework: LSPosed / libxposed API 102
+- Music apps: Kugou Music, Kugou Lite, NetEase Cloud Music, QQ Music, Ximalaya and more (lyrics come from SuperLyric)
 
 Injection is limited to the `:island` process of `com.vivo.systemuiplugin`. Other ROMs and non-OriginOS devices are not supported.
 

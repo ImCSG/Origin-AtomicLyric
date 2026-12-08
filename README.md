@@ -2,37 +2,50 @@
 >
 > - 下游项目：https://github.com/bilibilicsg/Origin-AtomicLyric
 > - 上游项目（原作者 ENDDREAM-ZM）：https://github.com/ENDDREAM-ZM/Origin-AtomicLyric
-> - 下游版本基于上游 1.0.2，补充了酷狗/酷狗概念版歌名、切歌歌词保持、显示范围等修复。
-> - 上游已停止维护；本下游后续由 bilibilicsg 接手更新与打包。
+> - 基于上游 1.0.2 接手维护：修复了切歌歌词残留、卡第一句、岛进程被反复杀死等问题，补上了酷狗/酷狗概念版/网易云/QQ音乐的歌名与进度适配。
+> - 上游已停止维护；下载、反馈与更新以本下游仓库为准。
 
-## 最新版本：1.0.2-CSGv6
+## 最新版本：1.0.2-CSGv7
 
-下载：[Release v1.0.2-CSGv6](https://github.com/bilibilicsg/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv6)
+下载：[Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv7)
 
-### 相对 CSGv2 的改动
+### 相对上游 1.0.2 的主要改动
 
-- CSGv3：切歌保护，切歌瞬间先清空右栏歌词，避免继续滚上一首
+**稳定性（重点）**
+
+- CSGv7：修复「原子岛显示一下就消失」——模块 hook `MediaController.getMetadata()/getPlaybackState()` 时在回调里再次调用这两个方法，触发无限递归，`StackOverflowError` 杀死原子岛进程。用线程级重入保护修掉后，原子岛进程可长期存活。
+
+**歌词正确性**
+
+- CSGv3：切歌瞬间先清空右栏歌词，避免继续滚上一首
 - CSGv4：每 500ms 主动读取播放状态，切歌后进度可自动恢复
-- CSGv5：进程内取播放位置，通过广播同步歌词进度
-- CSGv6：适配酷狗、酷狗概念版、网易云、QQ音乐
+- CSGv5：进程内取播放位置（轮询播放器实例），通过广播同步歌词进度，不再依赖系统回调的静止进度
+- CSGv6/CSGv9：支持酷狗、酷狗概念版、网易云、QQ音乐等多音乐 App，并按「谁在播」自动接管会话
+
+**显示**
+
+- 右栏歌词固定显示范围，不再一卡一卡从最右侧展开
+- 标题/歌手优先取媒体元数据与常驻通知里的歌名，减少「标题变成歌词」
+- 切歌时短暂留空，等 SuperLyric 新歌词到达再显示，不串上一首
 
 ### 已知问题
 
-> **QQ 音乐有 BUG，不推荐使用**：切歌后可能显示上一首歌词，或标题变成歌词行，点一下原子岛才会恢复。
+- QQ 音乐取词依赖上游 SuperLyric 的 QQ 适配（4.2-dsh2 起可用）；只装官方 SuperLyric 时 QQ 音乐可能没有歌词。
+- 少数音乐 App 的通知标题会带歌词行，模块已过滤，但仍可能有漏网情况，欢迎反馈日志。
+- 需要 LSPosed 同时启用本模块与 SuperLyric，并重启手机。
 
 ### 安装
 
-装完 APK 后在 LSPosed 启用模块，并**重启手机**，否则原子岛进程不会加载新模块。
+1. 安装 `OriginAtomicLyric-1.0.2-CSGv7.apk`。
+2. LSPosed 启用模块，作用域已固定为 `com.vivo.systemuiplugin`。
+3. 同时启用 [SuperLyric](https://github.com/HChenX/SuperLyric)（酷狗/QQ 建议用带取词修复的 4.2-dsh 版）。
+4. **重启手机**，否则原子岛进程不会加载新模块；之后播放音乐即可。
 
 ---
 
-# Origin AtomicLyric 停止维护说明
+# 关于上游
 
-> 因个人事务繁忙，精力有限，即日起停止本模块的开发与维护，不再接受任何问题反馈与适配请求。
->
-> 本项目为 LSPosed 模块，源码以 GPL-3.0 在 GitHub 上完整公开，允许任何人自由拉取、修改、构建及再分发，后续使用与维护由使用者自行负责。
->
-> 感谢各位在使用期间给予的反馈与支持。
+> 上游原作者 ENDDREAM-ZM 已停止维护该项目，不再接受问题反馈与适配请求。本仓库在其 1.0.2 源码（GPL-3.0）基础上继续维护与打包，后续问题请反馈到本仓库。
 
 ---
 
@@ -54,9 +67,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ENDDREAM-ZM/Origin-AtomicLyric/releases"><strong>下载与更新</strong></a> ·
+  <a href="https://github.com/bilibilicsg/Origin-AtomicLyric/releases"><strong>下载与更新</strong></a> ·
   <a href="#preview">界面展示</a> ·
-  <a href="https://github.com/ENDDREAM-ZM/Origin-AtomicLyric/issues">问题反馈</a>
+  <a href="https://github.com/bilibilicsg/Origin-AtomicLyric/issues">问题反馈</a>
 </p>
 
 ---
@@ -101,18 +114,19 @@ Origin AtomicLyric 是面向 **vivo OriginOS 原子岛** 的 LSPosed 模块。�
 
 ## 使用教程
 
-1. 安装 `Origin-AtomicLyric` APK。
+1. 安装 `OriginAtomicLyric-1.0.2-CSGv7.apk`。
 2. 在 LSPosed 中启用模块。作用域已固定为 `com.vivo.systemuiplugin`，无需手动勾选。
 3. 在 LSPosed 中启用 [SuperLyric](https://github.com/HChenX/SuperLyric)。
-4. 点击应用主页右上角「重启」，重启一次原子岛组件。
+4. **重启手机**（或在应用主页右上角点「重启」重启原子岛组件）。
 5. 播放音乐，打开原子岛页面按需调整显示内容与文字样式。
 
 ## 兼容性
 
-- 系统：OriginOS 5/6/7 (OS 5/7未经测试)
+- 系统：OriginOS 5/6/7（实测 OriginOS 7）
 - 架构：arm64-v8a
 - 支持：Android 15 及以上
 - 框架：LSPosed / libxposed API 102
+- 音乐 App：酷狗音乐、酷狗概念版、网易云音乐、QQ 音乐、喜马拉雅等（歌词由 SuperLyric 提供）
 
 注入目标固定为 `com.vivo.systemuiplugin` 的 `:island` 子进程；其他 ROM 或非 OriginOS 设备不在支持范围内。
 
