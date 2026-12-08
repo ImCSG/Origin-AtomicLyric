@@ -6,14 +6,18 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.SystemClock;
 
 /** Carries the real song meta from the music app process to the island process. */
 public final class MetaBus {
     public static final String ACTION = "com.dsh.atomiclyric.META";
+    public static final String ACTION_POS = "com.dsh.atomiclyric.POS";
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_ARTIST = "artist";
     private static final String EXTRA_PKG = "pkg";
     private static final String EXTRA_STATE = "state";
+    private static final String EXTRA_POS = "pos";
+    private static final String EXTRA_PLAYING = "playing";
     private static final long TTL = 30L * 60L * 1000L;
 
     private static volatile String title = "";
@@ -22,6 +26,11 @@ public final class MetaBus {
     private static volatile int state = -1;
     private static volatile long at;
     private static volatile boolean registered;
+
+    private static volatile String posPkg = "";
+    private static volatile long posMs = -1L;
+    private static volatile long posAtElapsed;
+    private static volatile boolean posPlaying;
 
     private MetaBus() {
     }
@@ -48,6 +57,33 @@ public final class MetaBus {
         }
     }
 
+    public static void publishPos(Context ctx, String from, long pos, boolean playing) {
+        if (ctx == null) {
+            return;
+        }
+        Intent i = new Intent(ACTION_POS);
+        i.setPackage("com.vivo.systemuiplugin");
+        i.putExtra(EXTRA_PKG, from == null ? "" : from);
+        i.putExtra(EXTRA_POS, pos);
+        i.putExtra(EXTRA_PLAYING, playing);
+        try {
+            ctx.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static long position(String pkg) {
+        String want = pkg == null ? "" : pkg;
+        if (!want.isEmpty() && !posPkg.equals(want)) {
+            return -1L;
+        }
+        long age = SystemClock.elapsedRealtime() - posAtElapsed;
+        if (age < 0L || age > 2500L) {
+            return -1L;
+        }
+        return posPlaying ? posMs + age : posMs;
+    }
+
     public static synchronized void register(Context ctx) {
         if (registered || ctx == null) {
             return;
@@ -55,10 +91,15 @@ public final class MetaBus {
         registered = true;
         try {
             IntentFilter f = new IntentFilter(ACTION);
+            f.addAction(ACTION_POS);
             BroadcastReceiver r = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent i) {
-                    accept(i);
+                    if (i != null && ACTION_POS.equals(i.getAction())) {
+                        acceptPos(i);
+                    } else {
+                        accept(i);
+                    }
                 }
             };
             if (Build.VERSION.SDK_INT >= 33) {
@@ -113,6 +154,22 @@ public final class MetaBus {
             state = st;
             at = System.currentTimeMillis();
             Dump.line("RX title=[" + t + "] artist=[" + artist + "] pkg=" + p + " st=" + st);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void acceptPos(Intent i) {
+        try {
+            String p = i.getStringExtra(EXTRA_PKG);
+            long pos = i.getLongExtra(EXTRA_POS, -1L);
+            boolean playing = i.getBooleanExtra(EXTRA_PLAYING, false);
+            if (pos < 0L) {
+                return;
+            }
+            posPkg = p == null ? "" : p;
+            posMs = pos;
+            posPlaying = playing;
+            posAtElapsed = SystemClock.elapsedRealtime();
         } catch (Throwable ignored) {
         }
     }

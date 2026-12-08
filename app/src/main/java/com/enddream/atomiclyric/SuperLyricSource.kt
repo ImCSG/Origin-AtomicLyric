@@ -30,6 +30,20 @@ object SuperLyricSource {
     @Volatile
     private var lastResult: Receiver.RegisterResult? = null
 
+    @Volatile
+    private var docTitle: String = ""
+
+    @Volatile
+    private var kick = false
+
+    @JvmStatic
+    fun docTitle(): String = docTitle
+
+    @JvmStatic
+    fun kick() {
+        kick = true
+    }
+
     private val listener = object : LyricListener {
         override fun onLyric(view: LyricView) {
             try {
@@ -43,7 +57,9 @@ object SuperLyricSource {
             lastFrameAt = 0L
             lastId = ""
             cached = null
+            docTitle = ""
             NowPlaying.lrc = null
+            Dump.line("SL stop")
         }
     }
 
@@ -76,6 +92,9 @@ object SuperLyricSource {
     @Volatile
     private var lastPoll = 0L
 
+    @Volatile
+    private var lastDiag = 0L
+
     @JvmStatic
     fun poll(): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -85,12 +104,18 @@ object SuperLyricSource {
         lastPoll = now
         return try {
             if (!SuperLyric.isAvailable()) {
+                diag("SL poll unavailable")
                 return false
             }
-            val view = SuperLyric.receiver().latest() ?: return false
+            val view = SuperLyric.receiver().latest()
+            if (view == null) {
+                diag("SL latest null")
+                return false
+            }
             accept(view)
-            true
+            NowPlaying.pkg.isNotEmpty() && view.publisher == NowPlaying.pkg
         } catch (t: Throwable) {
+            diag("SL poll err " + t)
             false
         }
     }
@@ -112,6 +137,7 @@ object SuperLyricSource {
                 if (result != lastResult) {
                     lastResult = result
                     Logx.i("superlyric register " + result)
+                    Dump.lineForce("SL register " + result)
                 }
                 if (result != Receiver.RegisterResult.OK) {
                     sleep(RETRY_MS)
@@ -119,6 +145,11 @@ object SuperLyricSource {
                 }
                 while (true) {
                     sleep(CHECK_MS)
+                    if (kick) {
+                        kick = false
+                        Dump.line("SL kick re-register")
+                        break
+                    }
                     if (!SuperLyric.isAvailable()) {
                         break
                     }
@@ -128,9 +159,22 @@ object SuperLyricSource {
                 }
             } catch (t: Throwable) {
                 Logx.e("superlyric loop", t)
+                diag("SL loop err " + t)
             }
             sleep(RETRY_MS)
         }
+    }
+
+    private fun diag(msg: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDiag < 30000L) return
+        lastDiag = now
+        Dump.lineForce(msg)
+    }
+
+    private fun trim(v: String?): String {
+        if (v == null) return ""
+        return if (v.length > 24) v.substring(0, 24) else v
     }
 
     private fun sleep(ms: Long) {
@@ -140,7 +184,20 @@ object SuperLyricSource {
         }
     }
 
+    @Volatile
+    private var lastSkipLog = 0L
+
     private fun accept(view: LyricView) {
+        val pub = view.publisher
+        val cur = NowPlaying.pkg
+        if (pub != null && pub.isNotEmpty() && cur.isNotEmpty() && pub != cur) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastSkipLog > 30000L) {
+                lastSkipLog = now
+                Dump.lineForce("SL skip pub=" + pub + " cur=" + cur)
+            }
+            return
+        }
         val doc = view.lyric
         val id = doc.id
         var lrc = cached
@@ -161,7 +218,10 @@ object SuperLyricSource {
             lrc = Lrc.fromLines(times, texts, trans) ?: return
             cached = lrc
             lastId = id
+            docTitle = doc.title ?: ""
             NowPlaying.lrc = lrc
+            Dump.lineForce("SL doc id=" + id + " n=" + src.size
+                + " title=[" + trim(doc.title) + "] first=[" + trim(texts[0]) + "]")
             Logx.i("superlyric frame " + src.size + " lines id=" + id)
         }
         var pos = view.position

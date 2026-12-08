@@ -7,3 +7,4 @@
 -keepnames class com.enddream.atomiclyric.**
 
 -dontwarn android.os.ServiceManager
+-keep class com.hchen.superlyricapi.** { *; }

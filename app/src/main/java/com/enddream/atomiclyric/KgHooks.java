@@ -5,6 +5,7 @@ import android.content.Context;
 import android.media.MediaMetadata;
 import android.media.session.PlaybackState;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.Parcelable;
 
 import java.lang.reflect.Method;
@@ -21,6 +22,7 @@ public final class KgHooks {
     private static volatile int state = -1;
     private static volatile String lastId = "";
     private static volatile boolean focused;
+    private static volatile boolean playing;
 
     private KgHooks() {
     }
@@ -35,6 +37,7 @@ public final class KgHooks {
         hookState(m, cl);
         hookNotify(m, cl);
         hookFocus(m, cl);
+        hookPosition(m, cl);
         hello();
     }
 
@@ -302,6 +305,131 @@ public final class KgHooks {
         }, "kg-hello");
         th.setDaemon(true);
         th.start();
+    }
+
+    private static volatile long lastPosAt;
+    private static volatile long lastPosValue = -1L;
+    private static volatile long lastPosAtMove;
+    private static volatile long lastPosLog;
+
+    private static final java.util.ArrayList<Object> PLAYERS = new java.util.ArrayList<>();
+    private static volatile boolean pollerStarted;
+
+    private static void hookPosition(XposedModule m, ClassLoader cl) {
+        try {
+            Class<?> mp = Class.forName("android.media.MediaPlayer", false, cl);
+            Method st = mp.getDeclaredMethod("start");
+            m.hook(st).intercept(chain -> {
+                Object r = chain.proceed();
+                track(chain.getThisObject());
+                return r;
+            });
+            for (java.lang.reflect.Constructor<?> ctor : mp.getDeclaredConstructors()) {
+                m.hook(ctor).intercept(chain -> {
+                    Object r = chain.proceed();
+                    track(chain.getThisObject());
+                    return r;
+                });
+            }
+            Dump.lineForce("POS hook ok MediaPlayer");
+        } catch (Throwable t) {
+            Dump.lineForce("POS hook fail " + t);
+        }
+        hookGetPos(m, cl, "androidx.media3.exoplayer.ExoPlayerImpl");
+        hookGetPos(m, cl, "com.google.android.exoplayer2.ExoPlayerImpl");
+        startPosPoller();
+    }
+
+    private static void track(Object o) {
+        if (o == null) {
+            return;
+        }
+        synchronized (PLAYERS) {
+            if (PLAYERS.contains(o)) {
+                return;
+            }
+            PLAYERS.add(o);
+            while (PLAYERS.size() > 4) {
+                PLAYERS.remove(0);
+            }
+        }
+        Dump.lineForce("POS track " + o.getClass().getName());
+    }
+
+    private static void startPosPoller() {
+        if (pollerStarted) {
+            return;
+        }
+        pollerStarted = true;
+        Thread th = new Thread(() -> {
+            while (true) {
+                try {
+                    Thread.sleep(200L);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                pollOnce();
+            }
+        }, "kg-pos");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private static void pollOnce() {
+        synchronized (PLAYERS) {
+            for (int i = PLAYERS.size() - 1; i >= 0; i--) {
+                Object o = PLAYERS.get(i);
+                try {
+                    Method gp = o.getClass().getMethod("getCurrentPosition");
+                    Object pos = gp.invoke(o);
+                    if (!(pos instanceof Number)) {
+                        continue;
+                    }
+                    Method ip = o.getClass().getMethod("isPlaying");
+                    boolean pl = Boolean.TRUE.equals(ip.invoke(o));
+                    publishPos(((Number) pos).longValue(), pl);
+                } catch (Throwable t) {
+                    PLAYERS.remove(i);
+                }
+            }
+        }
+    }
+
+    private static void hookGetPos(XposedModule m, ClassLoader cl, String cls) {
+        try {
+            Class<?> c = Class.forName(cls, false, cl);
+            Method gcp = c.getDeclaredMethod("getCurrentPosition");
+            m.hook(gcp).intercept(chain -> {
+                Object r = chain.proceed();
+                try {
+                    if (r instanceof Number) {
+                        publishPos(((Number) r).longValue(), playing);
+                    }
+                } catch (Throwable ignored) {
+                }
+                return r;
+            });
+            Dump.lineForce("POS hook ok " + cls);
+        } catch (Throwable t) {
+            Dump.lineForce("POS hook absent " + cls);
+        }
+    }
+
+    private static void publishPos(long pos, boolean pl) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastPosAt < 200L) {
+            return;
+        }
+        lastPosAt = now;
+        playing = pl;
+        if (pos < 0L) {
+            return;
+        }
+        if (now - lastPosLog > 5000L) {
+            lastPosLog = now;
+            Dump.lineForce("POS " + PKG + " pos=" + pos + " playing=" + pl);
+        }
+        MetaBus.publishPos(app(), PKG, pos, pl);
     }
 
     private static Context app() {

@@ -50,7 +50,7 @@ public class ModuleEntry extends XposedModule {
 
     private void install(String pkg, ClassLoader cl) {
         try {
-            Dump.line("VER CSGv1 pkg=" + pkg + " pid=" + android.os.Process.myPid());
+            Dump.line("VER CSGv16 pkg=" + pkg + " proc=" + processName() + " pid=" + android.os.Process.myPid());
             if ("com.vivo.systemuiplugin".equals(pkg)) {
                 Logx.setChannel("i");
                 Logx.i("island process " + processName());
@@ -58,9 +58,7 @@ public class ModuleEntry extends XposedModule {
             } else if ("com.vivo.musicwidgetmix".equals(pkg)) {
                 Logx.setChannel("w");
                 WidgetLrc.install(this, cl);
-            } else if ("com.kugou.android".equals(pkg)
-                    || "com.kugou.android.lite".equals(pkg)
-                    || "com.netease.cloudmusic".equals(pkg)) {
+            } else if (Config.isMusicPackage(pkg)) {
                 Logx.setChannel("k");
                 Logx.i("music process " + pkg + " " + processName());
                 KgHooks.install(this, cl, pkg);

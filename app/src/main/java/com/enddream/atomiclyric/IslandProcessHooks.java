@@ -8,6 +8,7 @@ import android.media.session.MediaController;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -126,6 +127,17 @@ public final class IslandProcessHooks {
         }
     }
 
+    private static String titleOf(MediaController m) {
+        try {
+            MediaMetadata md = m.getMetadata();
+            if (md == null) return "";
+            CharSequence cs = md.getText(MediaMetadata.METADATA_KEY_TITLE);
+            return cs == null ? "" : cs.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     private static void consider(MediaController m) {
         if (m == controller) {
             return;
@@ -135,23 +147,40 @@ public final class IslandProcessHooks {
             pkg = m.getPackageName();
         } catch (Throwable ignored) {
         }
-        boolean music = Config.isMusicPackage(pkg);
-        if (controller == null) {
-            adopt(m);
+        if (!Config.isMusicPackage(pkg)) {
             return;
         }
-        try {
-            if (music) {
-                String old = "";
-                try {
-                    old = controller.getPackageName();
-                } catch (Throwable ignored) {
-                }
-                if (!Config.isMusicPackage(old)) {
-                    adopt(m);
-                }
+        if (controller == null) {
+            int s0 = stateOf(m);
+            if (s0 == PlaybackState.STATE_PLAYING
+                    || (s0 == PlaybackState.STATE_PAUSED && !titleOf(m).isEmpty())) {
+                adopt(m);
             }
+            return;
+        }
+        String old = "";
+        try {
+            old = controller.getPackageName();
         } catch (Throwable ignored) {
+        }
+        if (pkg.equals(old)) {
+            return;
+        }
+        int ns = stateOf(m);
+        int os = stateOf(controller);
+        if (ns == PlaybackState.STATE_PLAYING
+                || (ns == PlaybackState.STATE_PAUSED && os != PlaybackState.STATE_PLAYING && !titleOf(m).isEmpty())) {
+            Dump.line("switch ctl " + old + " -> " + pkg + " ns=" + ns + " os=" + os);
+            adopt(m);
+        }
+    }
+
+    private static int stateOf(MediaController c) {
+        try {
+            PlaybackState p = c.getPlaybackState();
+            return p == null ? PlaybackState.STATE_NONE : p.getState();
+        } catch (Throwable t) {
+            return PlaybackState.STATE_NONE;
         }
     }
 
@@ -584,6 +613,11 @@ public final class IslandProcessHooks {
     private static String lastProbeWins = "";
     private static Object lineLrc;
     private static boolean lineStale;
+    private static long lineStaleUntil;
+    private static boolean lyricMissing;
+    private static boolean hadLrc;
+    private static long trackChangedAt;
+    private static long lastSrcLog;
 
     private static void refreshInner() {
         if (TextUtils.isEmpty(NowPlaying.title) && TextUtils.isEmpty(NowPlaying.artist)
@@ -650,17 +684,50 @@ public final class IslandProcessHooks {
         if (!title.isEmpty() && !title.equals(lineTrack)) {
             lineTrack = title;
             lineLrc = NowPlaying.lrc;
+            hadLrc = lineLrc != null;
+            lyricMissing = false;
+            trackChangedAt = SystemClock.elapsedRealtime();
             lineStale = true;
+            lineStaleUntil = SystemClock.elapsedRealtime() + 1500L;
             Dump.line("track change [" + title + "] hold line");
         }
         if (lineStale) {
             Object now = NowPlaying.lrc;
             if (now != null && now != lineLrc) {
                 lineStale = false;
+                lineLrc = now;
+                lyricMissing = false;
+            } else if (SystemClock.elapsedRealtime() > lineStaleUntil) {
+                lineStale = false;
+                if (hadLrc) {
+                    lyricMissing = true;
+                    Dump.line("lrc pending blank [" + title + "]");
+                } else {
+                    Dump.line("hold line timeout");
+                }
             }
         }
-        String line = lineStale ? "" : currentLine();
-        String next = lineStale ? "" : nextLine();
+        if (lyricMissing) {
+            Object now = NowPlaying.lrc;
+            if (now != null && now != lineLrc) {
+                lyricMissing = false;
+                lineLrc = now;
+                Dump.line("lrc arrived [" + title + "]");
+            }
+        }
+        String docTitle = SuperLyricSource.docTitle();
+        if (trackChangedAt > 0 && SystemClock.elapsedRealtime() - trackChangedAt < 15000L
+                && !docTitle.isEmpty() && !title.isEmpty() && !loosely(title, docTitle)) {
+            lyricMissing = true;
+            if (SystemClock.elapsedRealtime() - trackChangedAt > 4000L) {
+                Dump.line("SL doc mismatch kick [" + shortOf(title) + "] vs [" + shortOf(docTitle) + "]");
+                trackChangedAt = 0;
+                SuperLyricSource.kick();
+            }
+        }
+        boolean blank = lineStale || lyricMissing;
+        String line = blank ? "" : currentLine();
+        String next = blank ? "" : nextLine();
         boolean on = Config.enabled() && (!line.isEmpty() || !title.isEmpty());
         String[] l;
         if (Config.mode() == 1) {
@@ -678,7 +745,9 @@ public final class IslandProcessHooks {
                     + " title=" + shortOf(title) + " on=" + on
                     + " l=" + LEFT.size() + " r=" + RIGHT.size());
             Dump.line("refresh on=" + on + " title=[" + shortOf(title) + "] artist=["
-                    + shortOf(artist) + "] line=[" + shortOf(line) + "] l=" + LEFT.size()
+                    + shortOf(artist) + "] line=[" + shortOf(line) + "] st="
+                    + NowPlaying.stateCode() + " pos=" + linePosition() + "@" + posSrc + " lrc="
+                    + (NowPlaying.lrc == null ? 0 : NowPlaying.lrc.lines.length) + " l=" + LEFT.size()
                     + " r=" + RIGHT.size() + " vendorL=" + vendorTexts(LEFT)
                     + " vendorR=" + vendorTexts(RIGHT));
         }
@@ -736,7 +805,7 @@ public final class IslandProcessHooks {
                 continue;
             }
             try {
-                boolean show = on && walkmanOf(g) && !(top.isEmpty() && bottom.isEmpty());
+                boolean show = on && walkmanOf(g) && (!top.isEmpty() || !bottom.isEmpty());
                 if (!show) {
                     if (s.box.getVisibility() != View.GONE) {
                         s.box.setVisibility(View.GONE);
@@ -1207,21 +1276,37 @@ public final class IslandProcessHooks {
         return playing ? pos + age : pos;
     }
 
+    private static String posSrc = "";
+
     private static long linePosition() {
+        long inApp = MetaBus.position(NowPlaying.pkg);
+        if (inApp >= 0L) {
+            posSrc = "app";
+            return inApp;
+        }
         if (SuperLyricSource.active()) {
             long p = NowPlaying.position();
             if (p > 0) {
+                posSrc = "sl";
                 return p;
             }
         }
         if (NowPlaying.known() && frozenTicks < 8) {
+            posSrc = "ms";
             return NowPlaying.position();
         }
         long pos = widgetPosition();
+        posSrc = pos >= 0 ? "widget" : "ms2";
         if (pos < 0) {
             pos = NowPlaying.position();
         }
         return pos;
+    }
+
+    private static boolean loosely(String a, String b) {
+        String x = a.replaceAll("[\\s()（）\\[\\]【】·・,，.。!！?？~～]", "").toLowerCase();
+        String y = b.replaceAll("[\\s()（）\\[\\]【】·・,，.。!！?？~～]", "").toLowerCase();
+        return !x.isEmpty() && !y.isEmpty() && (x.contains(y) || y.contains(x));
     }
 
     private static String currentLine() {
@@ -1264,11 +1349,15 @@ public final class IslandProcessHooks {
             MediaController c = controller;
             if (c != null) {
                 try {
-                    c.getPlaybackState();
+                    PlaybackState ps = c.getPlaybackState();
+                    if (ps != null) {
+                        NowPlaying.state(ps);
+                    }
                 } catch (Throwable ignored) {
                 }
             }
             boolean superLyric = SuperLyricSource.active();
+            boolean srcSl = superLyric;
             if (!superLyric) {
                 superLyric = SuperLyricSource.poll();
             }
@@ -1297,6 +1386,13 @@ public final class IslandProcessHooks {
                         }
                     }
                 }
+            }
+            long sNow = System.currentTimeMillis();
+            if (sNow - lastSrcLog > 30000L) {
+                lastSrcLog = sNow;
+                Lrc cur = NowPlaying.lrc;
+                Dump.line("LRC src=" + (srcSl ? "sl" : "widget") + " n=" + (cur == null ? 0 : cur.lines.length)
+                    + " title=[" + shortOf(NowPlaying.title) + "]");
             }
             refresh();
             diag();

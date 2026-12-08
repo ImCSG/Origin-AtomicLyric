@@ -19,6 +19,10 @@ public final class Dump {
     private Dump() {
     }
 
+    public static void lineForce(String msg) {
+        write(msg);
+    }
+
     public static void line(String msg) {
         long now = System.currentTimeMillis();
         if (now - lastTry < 250L) {
@@ -30,6 +34,11 @@ public final class Dump {
         }
         lastMsg = msg;
         lastSame = now;
+        write(msg);
+    }
+
+    private static void write(String msg) {
+        long now = System.currentTimeMillis();
         String row = now + " " + msg + "\n";
         byte[] bytes = row.getBytes(StandardCharsets.UTF_8);
         for (int i = 0; i < PATHS.length; i++) {
