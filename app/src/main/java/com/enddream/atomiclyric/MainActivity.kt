@@ -1360,10 +1360,14 @@ private fun AboutPage(ui: UiState) {
     val cs = MiuixTheme.colorScheme
     val dark = isSystemInDarkTheme()
     var avatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var upAvatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(Unit) {
-        avatar = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            loadBitmap("https://github.com/bilibilicsg.png?size=200")
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            loadBitmap("https://github.com/bilibilicsg.png?size=200") to
+                loadBitmap("https://github.com/ENDDREAM-ZM.png?size=200")
         }
+        avatar = loaded.first
+        upAvatar = loaded.second
     }
     val colors = aboutGradientColors(0f, dark)
     val scrollState = rememberScrollState()
@@ -1489,7 +1493,17 @@ private fun AboutPage(ui: UiState) {
                             .background(Color(0xFFEDEDED)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(WaveIcon, null, Modifier.size(26.dp), tint = Color(0xFF4B34C9))
+                        val upBmp = upAvatar
+                        if (upBmp != null) {
+                            Image(
+                                bitmap = upBmp.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            )
+                        } else {
+                            Icon(WaveIcon, null, Modifier.size(26.dp), tint = Color(0xFF4B34C9))
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1548,17 +1562,28 @@ private fun openUrl(context: Context, url: String) {
 }
 
 private fun loadBitmap(url: String): android.graphics.Bitmap? {
-    return try {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 8000
-        conn.readTimeout = 8000
-        conn.setRequestProperty("User-Agent", "OriginAtomicLyric")
-        val bytes = conn.inputStream.use { it.readBytes() }
-        conn.disconnect()
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    } catch (_: Throwable) {
-        null
+    for (attempt in 0 until 2) {
+        try {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 12000
+            conn.readTimeout = 12000
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36",
+            )
+            if (conn.responseCode in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
+            } else {
+                conn.disconnect()
+            }
+        } catch (_: Throwable) {
+        }
+        if (attempt == 0) Thread.sleep(800)
     }
+    return null
 }
 
 private fun aboutGradientColors(time: Float, dark: Boolean): List<Color> {
