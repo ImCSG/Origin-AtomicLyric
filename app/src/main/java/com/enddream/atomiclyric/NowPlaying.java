@@ -9,6 +9,7 @@ public final class NowPlaying {
     public static volatile String artist = "";
     public static volatile String album = "";
     public static volatile String pkg = "";
+    public static volatile String mediaId = "";
     public static volatile long duration;
     public static volatile Lrc lrc;
 
@@ -28,7 +29,15 @@ public final class NowPlaying {
         String a = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
         String al = md.getString(MediaMetadata.METADATA_KEY_ALBUM);
         String nt = t == null ? "" : t;
-        if (!nt.equals(title)) {
+        String id = md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+        boolean changed;
+        if (id != null && !id.isEmpty()) {
+            changed = !id.equals(mediaId);
+            mediaId = id;
+        } else {
+            changed = !nt.equals(title);
+        }
+        if (changed) {
             lrc = null;
             SuperLyricSource.onTrackChanged();
         }

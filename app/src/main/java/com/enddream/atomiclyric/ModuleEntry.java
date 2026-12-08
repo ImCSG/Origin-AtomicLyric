@@ -50,6 +50,7 @@ public class ModuleEntry extends XposedModule {
 
     private void install(String pkg, ClassLoader cl) {
         try {
+            Dump.line("VER CSGv1 pkg=" + pkg + " pid=" + android.os.Process.myPid());
             if ("com.vivo.systemuiplugin".equals(pkg)) {
                 Logx.setChannel("i");
                 Logx.i("island process " + processName());
@@ -57,11 +58,12 @@ public class ModuleEntry extends XposedModule {
             } else if ("com.vivo.musicwidgetmix".equals(pkg)) {
                 Logx.setChannel("w");
                 WidgetLrc.install(this, cl);
-            } else if (Config.isMusicPackage(pkg)
-                    && !"com.vivo.musicwidgetmix".equals(pkg)) {
+            } else if ("com.kugou.android".equals(pkg)
+                    || "com.kugou.android.lite".equals(pkg)
+                    || "com.netease.cloudmusic".equals(pkg)) {
                 Logx.setChannel("k");
                 Logx.i("music process " + pkg + " " + processName());
-                Hooks.install(this, cl, pkg);
+                KgHooks.install(this, cl, pkg);
             }
         } catch (Throwable t) {
             Logx.e("install failed " + pkg, t);

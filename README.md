@@ -1,3 +1,12 @@
+> **这是 bilibilicsg 维护的下游版本（CSGv）。**
+>
+> - 下游项目：https://github.com/bilibilicsg/Origin-AtomicLyric
+> - 上游项目（原作者 ENDDREAM-ZM）：https://github.com/ENDDREAM-ZM/Origin-AtomicLyric
+> - 下游版本基于上游 1.0.2，补充了酷狗/酷狗概念版歌名、切歌歌词保持、显示范围等修复。
+> - 上游已停止维护；本下游后续由 bilibilicsg 接手更新与打包。
+
+---
+
 # Origin AtomicLyric 停止维护说明
 
 > 因个人事务繁忙，精力有限，即日起停止本模块的开发与维护，不再接受任何问题反馈与适配请求。

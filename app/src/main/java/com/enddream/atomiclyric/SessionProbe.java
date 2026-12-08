@@ -11,10 +11,14 @@ import android.service.notification.StatusBarNotification;
 
 import java.util.List;
 
+/**
+ * Reads the real song title from the active MediaSession, falling back to the media notification.
+ * Kugou publishes lyrics in the MediaSession metadata, which is what the island shows as title.
+ */
 public final class SessionProbe {
-    private static final long CACHE = 8000L;
-
     private static volatile String cached;
+    private static volatile String cachedArtist = "";
+    private static volatile String cachedId = "";
     private static volatile long stamp;
 
     private SessionProbe() {
@@ -39,10 +43,7 @@ public final class SessionProbe {
             }
             Dump.line("SP miss fb=[" + fb + "]");
         }
-        if (cached != null && now - stamp < CACHE) {
-            return cached;
-        }
-        return fb;
+        return cached == null ? fb : cached;
     }
 
     private static String fromSession(Context context) {
@@ -71,12 +72,30 @@ public final class SessionProbe {
                     continue;
                 }
                 MediaMetadata md = mc.getMetadata();
+                String id = md == null ? null
+                        : md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+                if (id != null && !id.isEmpty() && id.equals(cachedId)
+                        && cached != null && !cached.isEmpty()) {
+                    return cached;
+                }
                 String t = md == null ? null
                         : text(md.getText(MediaMetadata.METADATA_KEY_TITLE));
                 String a = md == null ? null
                         : text(md.getText(MediaMetadata.METADATA_KEY_ARTIST));
                 Dump.line("SP session " + mc.getPackageName() + " T=[" + t + "] A=[" + a + "]");
-                if (t != null && !t.isEmpty() && !lyric(t)) {
+                String[] sa = songFromArtist(a);
+                if (id != null && !id.isEmpty()) {
+                    cachedId = id;
+                }
+                if (sa != null) {
+                    cachedArtist = sa[0];
+                    Dump.line("SP name from artist T=[" + sa[1] + "] A=[" + sa[0] + "]");
+                    return sa[1];
+                }
+                if (t != null && !t.isEmpty()) {
+                    if (a != null && !a.isEmpty()) {
+                        cachedArtist = a;
+                    }
                     return t;
                 }
             }
@@ -98,6 +117,15 @@ public final class SessionProbe {
                 Dump.line("SP no notif");
                 return null;
             }
+            StringBuilder head = new StringBuilder("SP notifs n=" + all.length);
+            for (StatusBarNotification sbn : all) {
+                Notification n0 = sbn.getNotification();
+                if (n0 != null && n0.extras != null
+                        && n0.extras.getCharSequence(Notification.EXTRA_TITLE) != null) {
+                    head.append(' ').append(sbn.getPackageName());
+                }
+            }
+            Dump.line(head.toString());
             int logged = 0;
             for (StatusBarNotification sbn : all) {
                 String pkg = sbn.getPackageName();
@@ -109,16 +137,15 @@ public final class SessionProbe {
                 String x = text(n.extras.getCharSequence(Notification.EXTRA_TEXT));
                 String s = text(n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
                 boolean music = Config.isMusicPackage(pkg);
-                if (!music) {
+                if ((music || !t.isEmpty()) && logged < 8) {
+                    logged++;
+                    Dump.line("SP n " + pkg + (music ? "*" : "") + " T=[" + t + "] X=[" + x
+                            + "] S=[" + s + "]");
+                }
+                if (!music || t.isEmpty()) {
                     continue;
                 }
-                if (logged++ < 8) {
-                    Dump.line("SP n " + pkg + " T=[" + t + "] X=[" + x + "] S=[" + s + "]");
-                }
-                String pick = pick(pkg, t, x, s);
-                if (!pick.isEmpty() && !lyric(pick)) {
-                    return pick;
-                }
+                return t;
             }
         } catch (Throwable t) {
             Dump.line("SP notif fail " + t);
@@ -126,31 +153,27 @@ public final class SessionProbe {
         return null;
     }
 
-    private static String pick(String pkg, String t, String x, String s) {
-        if ("com.kugou.android".equals(pkg) || "com.kugou.android.lite".equals(pkg)) {
-            if (!s.isEmpty() && !lyric(s)) {
-                return s;
-            }
-            if (!x.isEmpty() && !lyric(x)) {
-                return x;
-            }
-            return t;
+    /** Kugou lyric mode packs "artists-song (album)" into the artist field. */
+    static String[] songFromArtist(String a) {
+        if (a == null) {
+            return null;
         }
-        if (!t.isEmpty()) {
-            return t;
+        String s = a.trim();
+        int par = s.lastIndexOf(" (");
+        int dash = par > 0 ? s.lastIndexOf('-', par) : s.lastIndexOf('-');
+        if (dash <= 0) {
+            return null;
         }
-        if (!x.isEmpty()) {
-            return x;
+        String artist = s.substring(0, dash).trim();
+        String song = (par > 0 ? s.substring(dash + 1, par) : s.substring(dash + 1)).trim();
+        if (artist.isEmpty() || song.isEmpty()) {
+            return null;
         }
-        return s;
+        return new String[]{artist, song};
     }
 
-    private static boolean lyric(String s) {
-        if (s.length() > 24) {
-            return true;
-        }
-        return s.contains("，") || s.contains("。") || s.contains("！") || s.contains("？")
-                || s.contains("、") || s.contains("；");
+    public static String artist() {
+        return cachedArtist == null ? "" : cachedArtist;
     }
 
     private static String text(CharSequence cs) {

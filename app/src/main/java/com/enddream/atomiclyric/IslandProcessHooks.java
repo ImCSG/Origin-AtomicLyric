@@ -47,19 +47,14 @@ public final class IslandProcessHooks {
     private static volatile int frozenTicks;
     private static volatile Context APP;
 
-    private static final class Good {
-        volatile String title = "";
-        volatile String artist = "";
-        volatile String pkg = "";
-    }
-
-    private static final Good GOOD = new Good();
-
     private static final class Slot {
         final LinearLayout box;
         final TextView top;
         final TextView bottom;
         int width;
+        int lastGw;
+        int calW;
+        int settle;
 
         Slot(LinearLayout box, TextView top, TextView bottom) {
             this.box = box;
@@ -340,6 +335,39 @@ public final class IslandProcessHooks {
         return tv;
     }
 
+    private static void fitFixed(TextView tv, int avail) {
+        if (avail <= 0) {
+            return;
+        }
+        CharSequence cs = tv.getText();
+        if (cs == null || cs.length() == 0) {
+            return;
+        }
+        if (tv.getEllipsize() != TextUtils.TruncateAt.END) {
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        if (tv.isSelected()) {
+            tv.setSelected(false);
+        }
+        tv.setHorizontallyScrolling(false);
+        if (tv.getScrollX() != 0) {
+            tv.scrollTo(0, 0);
+        }
+        float density = tv.getResources().getDisplayMetrics().density;
+        float base = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, Config.fontDp(),
+                tv.getResources().getDisplayMetrics());
+        float cur = tv.getTextSize();
+        if (cur < base - 0.5f) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, base);
+            cur = base;
+        }
+        float min = base * 0.78f;
+        while (cur > min && tv.getPaint().measureText(cs.toString()) > avail) {
+            cur = Math.max(min, cur - density * 0.5f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, cur);
+        }
+    }
+
     private static void fitText(TextView tv, int avail) {
         if (tv.getWidth() > 0) {
             avail = tv.getWidth();
@@ -470,17 +498,10 @@ public final class IslandProcessHooks {
             case 6:
                 return new String[]{title, join(artist, album, " - ")};
             case 7:
-                String main = line;
-                if (main.isEmpty()) {
-                    main = artist;
-                }
-                if (main.isEmpty()) {
-                    main = title;
-                }
                 if (Config.nextLine() && !next.isEmpty()) {
-                    return new String[]{main, next};
+                    return new String[]{line, next};
                 }
-                return new String[]{main, ""};
+                return new String[]{line, ""};
             default:
                 return new String[]{"", ""};
         }
@@ -551,40 +572,95 @@ public final class IslandProcessHooks {
         }
     }
 
+    private static final class Good {
+        volatile String title = "";
+        volatile String artist = "";
+        volatile String pkg = "";
+    }
+
+    private static final Good GOOD = new Good();
+
+    private static String lineTrack = "";
+    private static String lastProbeWins = "";
+    private static Object lineLrc;
+    private static boolean lineStale;
+
     private static void refreshInner() {
         if (TextUtils.isEmpty(NowPlaying.title) && TextUtils.isEmpty(NowPlaying.artist)
-                && currentLine().isEmpty() && !MetaBus.fresh()) {
-            Dump.line("idle hide");
+                && currentLine().isEmpty()) {
+            Dump.line("idle skip");
             apply(LEFT, "", "", false, true);
             apply(RIGHT, "", "", false, false);
             return;
         }
-        String line = currentLine();
-        String next = nextLine();
+        String live = MetaBus.title();
+        String probed = SessionProbe.probe(APP, "");
+        String title;
+        if (!probed.isEmpty() && !probed.equals(live)) {
+            if (!live.isEmpty() && !probed.equals(lastProbeWins)) {
+                lastProbeWins = probed;
+                Dump.line("probe wins [" + probed + "] over [" + live + "]");
+            }
+            title = probed;
+        } else if (!live.isEmpty()) {
+            title = live;
+        } else {
+            title = songTitle();
+        }
+        if (probed.isEmpty() && !live.isEmpty() && MetaBus.age() > 120000L) {
+            Dump.line("stale title drop [" + live + "]");
+            title = "";
+            live = "";
+        }
+        String artist = SessionProbe.artist();
+        if (artist.isEmpty()) {
+            artist = MetaBus.artist();
+        }
+        if (artist.isEmpty()) {
+            artist = songArtist();
+        }
+        String[] fromArtist = SessionProbe.songFromArtist(artist);
+        if (fromArtist != null) {
+            artist = fromArtist[0];
+            if (!fromArtist[1].equals(title)) {
+                title = fromArtist[1];
+            }
+        }
         String pkg = activePackage();
         if (!pkg.equals(GOOD.pkg)) {
             GOOD.pkg = pkg;
             GOOD.title = "";
             GOOD.artist = "";
         }
-        String live = MetaBus.title();
-        String artist = MetaBus.artist();
-        String title = live.isEmpty() ? SessionProbe.probe(APP, songTitle()) : live;
-        if (artist.isEmpty()) {
-            artist = songArtist();
-        }
-        if (isLyricText(title, line, next)) {
+        String cur = currentLine();
+        if (isLyricText(title, cur, "")) {
             Dump.line("title is lyric, drop [" + shortOf(title) + "]");
             title = "";
         }
         if (title.isEmpty()) {
             title = GOOD.title;
-            artist = artist.isEmpty() ? GOOD.artist : artist;
+            if (artist.isEmpty()) {
+                artist = GOOD.artist;
+            }
         } else if (!title.equals(GOOD.title)) {
             GOOD.title = title;
             GOOD.artist = artist;
         }
         String album = NowPlaying.album == null ? "" : NowPlaying.album;
+        if (!title.isEmpty() && !title.equals(lineTrack)) {
+            lineTrack = title;
+            lineLrc = NowPlaying.lrc;
+            lineStale = true;
+            Dump.line("track change [" + title + "] hold line");
+        }
+        if (lineStale) {
+            Object now = NowPlaying.lrc;
+            if (now != null && now != lineLrc) {
+                lineStale = false;
+            }
+        }
+        String line = lineStale ? "" : currentLine();
+        String next = lineStale ? "" : nextLine();
         boolean on = Config.enabled() && (!line.isEmpty() || !title.isEmpty());
         String[] l;
         if (Config.mode() == 1) {
@@ -675,7 +751,8 @@ public final class IslandProcessHooks {
                     attach(g, s);
                 }
                 layoutBox(g, s);
-                styleText(s.top, Config.fontDp(), Config.scroll() && top.equals(currentLine()));
+                boolean scrollLine = Config.scroll() && !Config.fit() && top.equals(currentLine());
+                styleText(s.top, Config.fontDp(), scrollLine);
                 styleText(s.bottom, Config.fontDp() * Config.lineScale(), false);
                 if (!TextUtils.equals(String.valueOf(s.top.getText()), top)) {
                     s.top.setText(decorate(top, true));
@@ -687,8 +764,15 @@ public final class IslandProcessHooks {
                     s.bottom.setSelected(false);
                     animate(s.bottom);
                 }
-                if (fit) {
-                    fitText(s.bottom, s.width);
+                if (isLeft(g)) {
+                    if (fit) {
+                        fitText(s.bottom, s.width);
+                    }
+                } else {
+                    if (!scrollLine) {
+                        fitFixed(s.top, s.width);
+                    }
+                    fitFixed(s.bottom, s.width);
                 }
                 s.top.setVisibility(top.isEmpty() ? View.GONE : View.VISIBLE);
                 s.bottom.setVisibility(bottom.isEmpty() ? View.GONE : View.VISIBLE);
@@ -754,6 +838,25 @@ public final class IslandProcessHooks {
             lm += dp(ctx, Config.leftInset());
         }
         int boxW = wrap ? ViewGroup.LayoutParams.WRAP_CONTENT : boxWidthPx(g, s, lm, rm);
+        if (!wrap) {
+            int gw = g.getWidth();
+            if (gw == s.lastGw) {
+                if (s.settle < 3) {
+                    s.settle++;
+                }
+            } else {
+                s.lastGw = gw;
+                s.settle = 0;
+            }
+            if (s.calW <= 0) {
+                s.calW = boxW;
+            } else if (s.settle >= 2 && boxW > 0) {
+                s.calW = boxW;
+            }
+            if (s.calW > 0) {
+                boxW = s.calW;
+            }
+        }
         s.width = boxW > 0 ? boxW : Math.max(0, g.getWidth() - lm - rm);
         boolean widthChanged = boxW > 0 && lp.width != boxW;
         if (lp.leftMargin != lm || lp.rightMargin != rm || widthChanged) {
@@ -1200,6 +1303,11 @@ public final class IslandProcessHooks {
             Logx.flush();
         } catch (Throwable t) {
             Logx.e("island tick failed", t);
+            String st = android.util.Log.getStackTraceString(t);
+            if (st.length() > 700) {
+                st = st.substring(0, 700);
+            }
+            Dump.line("TICK FAIL " + st.replace("\n", " < "));
         }
         MAIN.postDelayed(IslandProcessHooks::tick, 500);
     }

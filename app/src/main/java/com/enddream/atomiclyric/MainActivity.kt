@@ -1362,15 +1362,17 @@ private fun AboutPage(ui: UiState) {
     var avatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(Unit) {
         avatar = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            loadBitmap("https://github.com/ENDDREAM-ZM.png?size=200")
+            loadBitmap("https://github.com/bilibilicsg.png?size=200")
         }
     }
     val colors = aboutGradientColors(0f, dark)
     val scrollState = rememberScrollState()
     val fade = with(LocalDensity.current) { 360.dp.toPx() }
     val bgAlpha = (1f - scrollState.value / fade).coerceIn(0f, 1f)
-    val devUrl = "https://github.com/ENDDREAM-ZM"
-    val repoUrl = "https://github.com/ENDDREAM-ZM/Origin-AtomicLyric"
+    val devUrl = "https://github.com/bilibilicsg"
+    val upDevUrl = "https://github.com/ENDDREAM-ZM"
+    val repoUrl = "https://github.com/bilibilicsg/Origin-AtomicLyric"
+    val upstreamUrl = "https://github.com/ENDDREAM-ZM/Origin-AtomicLyric"
     val refs = listOf(
         Triple("Miuix", "0.9.4", "https://github.com/miuix-kotlin-multiplatform/miuix"),
         Triple("Jetpack Compose", "2026.04.01", "https://developer.android.com/jetpack/compose"),
@@ -1459,8 +1461,44 @@ private fun AboutPage(ui: UiState) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
+                        Text("bilibilicsg", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "@bilibilicsg · 下游维护",
+                            fontSize = 13.sp,
+                            color = cs.onSurfaceVariantSummary,
+                        )
+                    }
+                    Icon(
+                        MiuixIcons.Link,
+                        null,
+                        Modifier.size(18.dp),
+                        tint = cs.onSurfaceVariantSummary,
+                    )
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { openUrl(context, upDevUrl) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEDEDED)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(WaveIcon, null, Modifier.size(26.dp), tint = Color(0xFF4B34C9))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
                         Text("ENDDREAM", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text("@ENDDREAM-ZM", fontSize = 13.sp, color = cs.onSurfaceVariantSummary)
+                        Text(
+                            "@ENDDREAM-ZM · 原作者",
+                            fontSize = 13.sp,
+                            color = cs.onSurfaceVariantSummary,
+                        )
                     }
                     Icon(
                         MiuixIcons.Link,
@@ -1474,9 +1512,14 @@ private fun AboutPage(ui: UiState) {
             SmallTitle("项目")
             Card {
                 ArrowPreference(
-                    title = "项目地址",
-                    summary = "github.com/ENDDREAM-ZM/Origin-AtomicLyric",
+                    title = "下游项目",
+                    summary = "github.com/bilibilicsg/Origin-AtomicLyric",
                     onClick = { openUrl(context, repoUrl) },
+                )
+                ArrowPreference(
+                    title = "上游项目",
+                    summary = "github.com/ENDDREAM-ZM/Origin-AtomicLyric",
+                    onClick = { openUrl(context, upstreamUrl) },
                 )
             }
 

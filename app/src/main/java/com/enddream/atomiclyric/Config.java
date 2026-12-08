@@ -14,6 +14,7 @@ public final class Config {
     public static final String KEY_FONT = "atomiclyric_font_dp";
     public static final String KEY_SCALE = "atomiclyric_line_scale";
     public static final String KEY_SCROLL = "atomiclyric_scroll";
+    public static final String KEY_FIT = "atomiclyric_fit";
     public static final String KEY_LOG_LEVEL = "atomiclyric_log_level";
     public static final String KEY_ALIVE = "atomiclyric_alive";
     public static final String KEY_MODE_VER = "atomiclyric_mode_ver";
@@ -188,7 +189,8 @@ public final class Config {
                 || "com.android.mediacenter".equals(pkg)
                 || "com.bbk.iqoo.music".equals(pkg)
                 || "com.kuwo.kwmusic".equals(pkg)
-                || "cn.kuwo.player".equals(pkg);
+                || "cn.kuwo.player".equals(pkg)
+                || "com.ximalaya.ting.android".equals(pkg);
     }
 
     public static boolean enabled() {
@@ -281,6 +283,10 @@ public final class Config {
 
     public static boolean scroll() {
         return getInt(KEY_SCROLL, 1) == 1;
+    }
+
+    public static boolean fit() {
+        return getInt(KEY_FIT, 0) == 1;
     }
 
     public static int width() {
