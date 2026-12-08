@@ -24,24 +24,43 @@ public final class SessionProbe {
     private SessionProbe() {
     }
 
+    private static final java.util.concurrent.ExecutorService BG =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "dsh-probe");
+                t.setDaemon(true);
+                return t;
+            });
+    private static volatile boolean busy;
+
     public static String probe(Context context, String fallback) {
         String fb = fallback == null ? "" : fallback;
         if (context == null) {
             return fb;
         }
         long now = System.currentTimeMillis();
-        if (now - stamp >= 2000L) {
+        if (now - stamp >= 2000L && !busy) {
             stamp = now;
-            String t = fromSession(context);
-            if (t == null || t.isEmpty()) {
-                t = fromNotification(context);
-            }
-            if (t != null && !t.isEmpty()) {
-                cached = t;
-                Dump.line("SP ok [" + t + "]");
-                return t;
-            }
-            Dump.line("SP miss fb=[" + fb + "]");
+            busy = true;
+            final Context app = context.getApplicationContext() == null
+                    ? context : context.getApplicationContext();
+            final String miss = fb;
+            BG.execute(() -> {
+                try {
+                    String t = fromSession(app);
+                    if (t == null || t.isEmpty()) {
+                        t = fromNotification(app);
+                    }
+                    if (t != null && !t.isEmpty()) {
+                        cached = t;
+                        Dump.line("SP ok [" + t + "]");
+                    } else {
+                        Dump.line("SP miss fb=[" + miss + "]");
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    busy = false;
+                }
+            });
         }
         return cached == null ? fb : cached;
     }

@@ -12,6 +12,16 @@ public final class Dump {
     };
     private static final long MAX = 512L * 1024L;
     private static final long[] FAILED_UNTIL = new long[PATHS.length];
+    private static final java.util.concurrent.ThreadPoolExecutor QUEUE =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L,
+                    java.util.concurrent.TimeUnit.MILLISECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(256),
+                    r -> {
+                        Thread t = new Thread(r, "dsh-dump");
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
     private static long lastTry;
     private static String lastMsg = "";
     private static long lastSame;
@@ -20,7 +30,7 @@ public final class Dump {
     }
 
     public static void lineForce(String msg) {
-        write(msg);
+        QUEUE.execute(() -> write(msg));
     }
 
     public static void line(String msg) {
@@ -34,7 +44,7 @@ public final class Dump {
         }
         lastMsg = msg;
         lastSame = now;
-        write(msg);
+        QUEUE.execute(() -> write(msg));
     }
 
     private static void write(String msg) {

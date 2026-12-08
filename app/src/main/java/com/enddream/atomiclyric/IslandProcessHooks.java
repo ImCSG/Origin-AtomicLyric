@@ -35,7 +35,7 @@ public final class IslandProcessHooks {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<ViewGroup, Slot> LEFT = new WeakHashMap<>();
     private static final Map<ViewGroup, Slot> RIGHT = new WeakHashMap<>();
-    private static final Map<View, Integer> HIDDEN = new WeakHashMap<>();
+    private static final Map<View, Float> HIDDEN = new WeakHashMap<>();
 
     private static boolean installed;
     private static volatile XposedModule MODULE;
@@ -47,6 +47,10 @@ public final class IslandProcessHooks {
     private static volatile long lastDiagPos = -1L;
     private static volatile int frozenTicks;
     private static volatile Context APP;
+
+    private static final boolean NATIVE = false;
+
+    private static final ThreadLocal<Boolean> BUSY = new ThreadLocal<>();
 
     private static final class Slot {
         final LinearLayout box;
@@ -80,7 +84,7 @@ public final class IslandProcessHooks {
         hookTemplate(m, cl, "com.vivo.island.template.AtomMainIslandRightTemplate", false);
         hookAttachTemplates(m, cl);
         SuperLyricSource.install();
-        MAIN.postDelayed(IslandProcessHooks::tick, 500);
+        MAIN.postDelayed(IslandProcessHooks::tick, 300);
     }
 
     private static void hookMedia(XposedModule m, ClassLoader cl) {
@@ -88,8 +92,12 @@ public final class IslandProcessHooks {
             Class<?> mc = Class.forName("android.media.session.MediaController", false, cl);
             Method getMetadata = mc.getDeclaredMethod("getMetadata");
             m.hook(getMetadata).intercept(chain -> {
-                Object r = chain.proceed();
+                if (BUSY.get() != null) {
+                    return chain.proceed();
+                }
+                BUSY.set(Boolean.TRUE);
                 try {
+                    Object r = chain.proceed();
                     Object self = chain.getThisObject();
                     if (self instanceof MediaController) {
                         consider((MediaController) self);
@@ -100,15 +108,22 @@ public final class IslandProcessHooks {
                     if (r instanceof MediaMetadata) {
                         onMetadata((MediaMetadata) r);
                     }
+                    return r;
                 } catch (Throwable t) {
                     Logx.e("island metadata", t);
+                    return chain.proceed();
+                } finally {
+                    BUSY.remove();
                 }
-                return r;
             });
             Method getState = mc.getDeclaredMethod("getPlaybackState");
             m.hook(getState).intercept(chain -> {
-                Object r = chain.proceed();
+                if (BUSY.get() != null) {
+                    return chain.proceed();
+                }
+                BUSY.set(Boolean.TRUE);
                 try {
+                    Object r = chain.proceed();
                     Object self = chain.getThisObject();
                     if (self instanceof MediaController) {
                         consider((MediaController) self);
@@ -116,10 +131,13 @@ public final class IslandProcessHooks {
                     if (self == controller && r instanceof PlaybackState) {
                         NowPlaying.state((PlaybackState) r);
                     }
+                    return r;
                 } catch (Throwable t) {
                     Logx.e("island state", t);
+                    return chain.proceed();
+                } finally {
+                    BUSY.remove();
                 }
-                return r;
             });
             Logx.i("island media hooks ok");
         } catch (Throwable t) {
@@ -252,7 +270,7 @@ public final class IslandProcessHooks {
             m.hook(fi).intercept(chain -> {
                 Object r = chain.proceed();
                 tryInject(chain.getThisObject(), left);
-                refresh();
+                requestRefresh();
                 return r;
             });
             inflate = true;
@@ -267,13 +285,14 @@ public final class IslandProcessHooks {
             m.hook(uv).intercept(chain -> {
                 Object r = chain.proceed();
                 tryInject(chain.getThisObject(), left);
-                refresh();
+                requestRefresh();
                 return r;
             });
             update = true;
         } catch (Throwable t) {
             Logx.w("updateView hook absent " + cls + " " + t);
         }
+        Dump.line("tpl hook " + (left ? "L" : "R") + " inflate=" + inflate + " update=" + update);
         Logx.i("template hook " + (left ? "left" : "right")
                 + " inflate=" + inflate + " update=" + update);
     }
@@ -290,7 +309,7 @@ public final class IslandProcessHooks {
                         String n = self.getClass().getName();
                         if (n.startsWith("com.vivo.island.template.AtomMainIsland")) {
                             tryInject(self, n.contains("Left"));
-                            refresh();
+                            requestRefresh();
                         }
                     }
                 } catch (Throwable ignored) {
@@ -309,6 +328,7 @@ public final class IslandProcessHooks {
                 inject((ViewGroup) self, left);
             }
         } catch (Throwable t) {
+            Dump.line("inject fail " + self.getClass().getSimpleName() + " " + t);
             Logx.e("inject failed", t);
         }
     }
@@ -318,12 +338,24 @@ public final class IslandProcessHooks {
         if (map.containsKey(g)) {
             return;
         }
+        if (NATIVE) {
+            Context c0 = g.getContext();
+            if (c0 != null) {
+                APP = c0.getApplicationContext() == null ? c0 : c0.getApplicationContext();
+                MetaBus.register(APP);
+            }
+            map.put(g, new Slot(null, null, null));
+            Logx.i("native bind " + g.getClass().getSimpleName() + (left ? " left" : " right"));
+            return;
+        }
         Context ctx = g.getContext();
         if (ctx != null) {
             APP = ctx.getApplicationContext() == null ? ctx : ctx.getApplicationContext();
             MetaBus.register(APP);
         }
         if (ctx == null || !(g instanceof LinearLayout)) {
+            Dump.line("inject skip " + g.getClass().getSimpleName() + " ctx=" + (ctx != null)
+                    + " ll=" + (g instanceof LinearLayout));
             return;
         }
         try {
@@ -346,6 +378,8 @@ public final class IslandProcessHooks {
             rlp.rightMargin = dp(ctx, 6);
             g.addView(box, rlp);
             map.put(g, new Slot(box, top, bottom));
+            Dump.line("inject ok " + (left ? "L" : "R") + " " + g.getClass().getSimpleName()
+                    + " kids=" + g.getChildCount());
             Logx.i("inject text into " + g.getClass().getSimpleName() + (left ? " left" : " right"));
         } catch (Throwable t) {
             Logx.e("inject text", t);
@@ -589,6 +623,19 @@ public final class IslandProcessHooks {
         }
     }
 
+    private static boolean refreshPosted;
+
+    private static void requestRefresh() {
+        if (refreshPosted) {
+            return;
+        }
+        refreshPosted = true;
+        MAIN.post(() -> {
+            refreshPosted = false;
+            refresh();
+        });
+    }
+
     private static void refresh() {
         if (refreshing) {
             return;
@@ -618,10 +665,12 @@ public final class IslandProcessHooks {
     private static boolean hadLrc;
     private static long trackChangedAt;
     private static long lastSrcLog;
+    private static long lastFlushTick;
+    private static long lastShowAt;
 
     private static void refreshInner() {
         if (TextUtils.isEmpty(NowPlaying.title) && TextUtils.isEmpty(NowPlaying.artist)
-                && currentLine().isEmpty()) {
+                && currentLine().isEmpty() && MetaBus.title().isEmpty()) {
             Dump.line("idle skip");
             apply(LEFT, "", "", false, true);
             apply(RIGHT, "", "", false, false);
@@ -681,51 +730,25 @@ public final class IslandProcessHooks {
             GOOD.artist = artist;
         }
         String album = NowPlaying.album == null ? "" : NowPlaying.album;
+        String docTitle = SuperLyricSource.docTitle();
+        boolean docMatch = docTitle.isEmpty() || title.isEmpty() || loosely(title, docTitle);
         if (!title.isEmpty() && !title.equals(lineTrack)) {
             lineTrack = title;
-            lineLrc = NowPlaying.lrc;
-            hadLrc = lineLrc != null;
-            lyricMissing = false;
             trackChangedAt = SystemClock.elapsedRealtime();
             lineStale = true;
             lineStaleUntil = SystemClock.elapsedRealtime() + 1500L;
             Dump.line("track change [" + title + "] hold line");
         }
-        if (lineStale) {
-            Object now = NowPlaying.lrc;
-            if (now != null && now != lineLrc) {
-                lineStale = false;
-                lineLrc = now;
-                lyricMissing = false;
-            } else if (SystemClock.elapsedRealtime() > lineStaleUntil) {
-                lineStale = false;
-                if (hadLrc) {
-                    lyricMissing = true;
-                    Dump.line("lrc pending blank [" + title + "]");
-                } else {
-                    Dump.line("hold line timeout");
-                }
-            }
+        if (lineStale && SystemClock.elapsedRealtime() > lineStaleUntil) {
+            lineStale = false;
         }
-        if (lyricMissing) {
-            Object now = NowPlaying.lrc;
-            if (now != null && now != lineLrc) {
-                lyricMissing = false;
-                lineLrc = now;
-                Dump.line("lrc arrived [" + title + "]");
-            }
+        if (!docMatch && trackChangedAt > 0
+                && SystemClock.elapsedRealtime() - trackChangedAt > 6000L) {
+            Dump.line("SL doc mismatch kick [" + shortOf(title) + "] vs [" + shortOf(docTitle) + "]");
+            trackChangedAt = 0;
+            SuperLyricSource.kick();
         }
-        String docTitle = SuperLyricSource.docTitle();
-        if (trackChangedAt > 0 && SystemClock.elapsedRealtime() - trackChangedAt < 15000L
-                && !docTitle.isEmpty() && !title.isEmpty() && !loosely(title, docTitle)) {
-            lyricMissing = true;
-            if (SystemClock.elapsedRealtime() - trackChangedAt > 4000L) {
-                Dump.line("SL doc mismatch kick [" + shortOf(title) + "] vs [" + shortOf(docTitle) + "]");
-                trackChangedAt = 0;
-                SuperLyricSource.kick();
-            }
-        }
-        boolean blank = lineStale || lyricMissing;
+        boolean blank = lineStale || !docMatch;
         String line = blank ? "" : currentLine();
         String next = blank ? "" : nextLine();
         boolean on = Config.enabled() && (!line.isEmpty() || !title.isEmpty());
@@ -763,8 +786,9 @@ public final class IslandProcessHooks {
             }
             sb.append(g.isAttachedToWindow() ? "A:" : "D:");
             collectViews(g, sb, 0);
-            sb.append("S=").append(shortOf(String.valueOf(e.getValue().top.getText())))
-                    .append('/').append(shortOf(String.valueOf(e.getValue().bottom.getText())));
+            Slot sl = e.getValue();
+            sb.append("S=").append(sl.top == null ? "-" : shortOf(String.valueOf(sl.top.getText())))
+                    .append('/').append(sl.bottom == null ? "-" : shortOf(String.valueOf(sl.bottom.getText())));
             sb.append('|');
             if (++n >= 2) {
                 break;
@@ -797,7 +821,62 @@ public final class IslandProcessHooks {
         }
     }
 
+    private static void nativeApply(Map<ViewGroup, Slot> map, String top, String bottom, boolean on) {
+        if (!on) {
+            return;
+        }
+        for (Map.Entry<ViewGroup, Slot> e : map.entrySet()) {
+            ViewGroup g = e.getKey();
+            if (g == null || !g.isAttachedToWindow()) {
+                continue;
+            }
+            java.util.List<TextView> vs = new java.util.ArrayList<>(4);
+            gatherText(g, vs, 0);
+            if (vs.isEmpty()) {
+                continue;
+            }
+            if (top != null && !top.isEmpty()) {
+                setNative(vs.get(0), top);
+            }
+            if (bottom != null && !bottom.isEmpty() && vs.size() > 1) {
+                setNative(vs.get(1), bottom);
+            }
+        }
+    }
+
+    private static void gatherText(View v, java.util.List<TextView> out, int d) {
+        if (v == null || d > 6 || out.size() >= 3) {
+            return;
+        }
+        if (v instanceof TextView) {
+            out.add((TextView) v);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            int n = Math.min(g.getChildCount(), 12);
+            for (int i = 0; i < n; i++) {
+                gatherText(g.getChildAt(i), out, d + 1);
+            }
+        }
+    }
+
+    private static void setNative(TextView tv, String s) {
+        if (tv.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        CharSequence c = tv.getText();
+        if (c != null && c.toString().equals(s)) {
+            return;
+        }
+        tv.setText(s);
+    }
+
     private static void apply(Map<ViewGroup, Slot> map, String top, String bottom, boolean on, boolean fit) {
+        if (NATIVE) {
+            nativeApply(map, top, bottom, on);
+            return;
+        }
         for (Map.Entry<ViewGroup, Slot> e : map.entrySet()) {
             ViewGroup g = e.getKey();
             Slot s = e.getValue();
@@ -807,12 +886,24 @@ public final class IslandProcessHooks {
             try {
                 boolean show = on && walkmanOf(g) && (!top.isEmpty() || !bottom.isEmpty());
                 if (!show) {
+                    long since = SystemClock.elapsedRealtime() - lastShowAt;
+                    if (Config.enabled() && s.box.getVisibility() == View.VISIBLE
+                            && (on || since < 6000L)) {
+                        if (on) {
+                            s.top.setAlpha(0f);
+                            s.bottom.setAlpha(0f);
+                        }
+                        continue;
+                    }
                     if (s.box.getVisibility() != View.GONE) {
                         s.box.setVisibility(View.GONE);
                     }
                     restoreVendorText(g);
                     continue;
                 }
+                lastShowAt = SystemClock.elapsedRealtime();
+                s.top.setAlpha(1f);
+                s.bottom.setAlpha(1f);
                 if (s.box.getParent() == null) {
                     if (!g.isAttachedToWindow()) {
                         continue;
@@ -1166,19 +1257,19 @@ public final class IslandProcessHooks {
             boolean isText = n.contains("TextView") || n.contains("TextSwitcher");
             boolean isWave = n.contains("MusicWaveView");
             if (isText) {
-                if (c.getVisibility() != View.GONE) {
-                    HIDDEN.put(c, c.getVisibility());
-                    c.setVisibility(View.GONE);
+                if (c.getAlpha() != 0f) {
+                    HIDDEN.put(c, c.getAlpha());
+                    c.setAlpha(0f);
                 }
             } else if (isWave) {
                 if (Config.wave()) {
-                    Integer old = HIDDEN.remove(c);
-                    if (old != null && c.getVisibility() == View.GONE) {
-                        c.setVisibility(old);
+                    Float old = HIDDEN.remove(c);
+                    if (old != null) {
+                        c.setAlpha(old);
                     }
-                } else if (c.getVisibility() != View.GONE) {
-                    HIDDEN.put(c, c.getVisibility());
-                    c.setVisibility(View.GONE);
+                } else if (c.getAlpha() != 0f) {
+                    HIDDEN.put(c, c.getAlpha());
+                    c.setAlpha(0f);
                 }
             }
         }
@@ -1190,9 +1281,9 @@ public final class IslandProcessHooks {
             if (c == null) {
                 continue;
             }
-            Integer old = HIDDEN.remove(c);
-            if (old != null && c.getVisibility() == View.GONE) {
-                c.setVisibility(old);
+            Float old = HIDDEN.remove(c);
+            if (old != null) {
+                c.setAlpha(old);
             }
         }
     }
@@ -1396,7 +1487,10 @@ public final class IslandProcessHooks {
             }
             refresh();
             diag();
-            Logx.flush();
+            if (SystemClock.elapsedRealtime() - lastFlushTick > 2000L) {
+                lastFlushTick = SystemClock.elapsedRealtime();
+                Logx.flush();
+            }
         } catch (Throwable t) {
             Logx.e("island tick failed", t);
             String st = android.util.Log.getStackTraceString(t);
@@ -1405,7 +1499,7 @@ public final class IslandProcessHooks {
             }
             Dump.line("TICK FAIL " + st.replace("\n", " < "));
         }
-        MAIN.postDelayed(IslandProcessHooks::tick, 500);
+        MAIN.postDelayed(IslandProcessHooks::tick, 300);
     }
 
     private static void diag() {
