@@ -30,7 +30,7 @@
 
 ### 已知问题
 
-- QQ 音乐取词依赖上游 SuperLyric 的 QQ 适配（4.2-dsh2 起可用）；只装官方 SuperLyric 时 QQ 音乐可能没有歌词。
+- QQ 音乐取词依赖上游 SuperLyric 的 QQ 适配（CSGv2 起可用）；只装官方 SuperLyric 时 QQ 音乐可能没有歌词。
 - 少数音乐 App 的通知标题会带歌词行，模块已过滤，但仍可能有漏网情况，欢迎反馈日志。
 - 需要 LSPosed 同时启用本模块与 SuperLyric，并重启手机。
 
@@ -38,7 +38,7 @@
 
 1. 安装 `OriginAtomicLyric-1.0.2-CSGv7.apk`。
 2. LSPosed 启用模块，作用域已固定为 `com.vivo.systemuiplugin`。
-3. 同时启用 [SuperLyric](https://github.com/HChenX/SuperLyric)（酷狗/QQ 建议用带取词修复的 4.2-dsh 版）。
+3. 同时启用 [SuperLyric](https://github.com/HChenX/SuperLyric)（酷狗/QQ 建议用带取词修复的 CSGv2 版）。
 4. **重启手机**，否则原子岛进程不会加载新模块；之后播放音乐即可。
 
 ---

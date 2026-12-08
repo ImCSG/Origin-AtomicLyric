@@ -32,7 +32,7 @@ Download: [Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyr
 
 ### Known issues
 
-- QQ Music lyrics need the upstream SuperLyric QQ adaptation (4.2-dsh2 or newer). With the stock SuperLyric, QQ Music may show no lyrics.
+- QQ Music lyrics need the upstream SuperLyric QQ adaptation (CSGv2 or newer). With the stock SuperLyric, QQ Music may show no lyrics.
 - A few music apps put lyric lines into their notification title. The module filters most of them but may miss some; logs are welcome.
 - LSPosed must have both this module and SuperLyric enabled, and the phone must be rebooted.
 
@@ -40,7 +40,7 @@ Download: [Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyr
 
 1. Install `OriginAtomicLyric-1.0.2-CSGv7.apk`.
 2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
-3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) too (use a 4.2-dsh build for Kugou/QQ title fixes).
+3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) too (use a CSGv2 build for Kugou/QQ title fixes).
 4. **Reboot the phone** so the island process loads the new module.
 
 ---
