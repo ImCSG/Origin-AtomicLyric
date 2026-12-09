@@ -5,15 +5,15 @@
 > - 基于上游 1.0.2 接手维护：修复了切歌歌词残留、卡第一句、岛进程被反复杀死等问题，补上了酷狗/酷狗概念版/网易云/QQ音乐的歌名与进度适配。
 > - 上游已停止维护；下载、反馈与更新以本下游仓库为准。
 
-## 最新版本：1.0.2-CSGv9
+## 最新版本：1.0.2-CSGv8
 
-下载：[Release v1.0.2-CSGv9](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv9)
+下载：[Release v1.0.2-CSGv8](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv8)
 
 ### 相对上游 1.0.2 的主要改动
 
 **新功能**
 
-- CSGv9：新增检查更新——启动时每 6 小时自动检查一次 GitHub Release，有新版本会弹窗显示更新说明并可直接下载 APK；「关于」页也加了手动「检查更新」入口。
+- CSGv8：新增检查更新——启动时每 6 小时自动检查一次 GitHub Release，有新版本会弹窗显示更新说明并可直接下载 APK；「关于」页也加了手动「检查更新」入口。
 
 **稳定性（重点）**
 
