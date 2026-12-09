@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,8 +63,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
@@ -276,6 +279,31 @@ private fun App(ui: UiState) {
 
     var showRestart by remember { mutableStateOf(false) }
     BackHandler(enabled = sub.isNotEmpty()) { sub = "" }
+
+    val updateCtx = LocalContext.current
+    LaunchedEffect(Unit) { UpdateChecker.auto(updateCtx) }
+    UpdateChecker.latest?.let { r ->
+        AlertDialog(
+            onDismissRequest = { UpdateChecker.dismiss() },
+            title = { Text("发现新版本 " + r.tag) },
+            text = {
+                Text(
+                    r.body.ifBlank { "前往发布页查看更新内容。" },
+                    Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    openUrl(updateCtx, r.apk ?: r.page)
+                    UpdateChecker.dismiss()
+                }) { Text(if (r.apk != null) "下载新版" else "去发布页") }
+            },
+            dismissButton = {
+                TextButton(onClick = { UpdateChecker.dismiss() }) { Text("稍后") }
+            },
+        )
+    }
 
     val surfaceColor = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop {
@@ -1525,6 +1553,11 @@ private fun AboutPage(ui: UiState) {
 
             SmallTitle("项目")
             Card {
+                ArrowPreference(
+                    title = "检查更新",
+                    summary = UpdateChecker.status.ifEmpty { "自动检查新版本" },
+                    onClick = { UpdateChecker.manual(context) },
+                )
                 ArrowPreference(
                     title = "下游项目",
                     summary = "github.com/ImCSG/Origin-AtomicLyric",
