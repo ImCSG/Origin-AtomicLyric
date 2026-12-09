@@ -30,13 +30,15 @@ public final class NowPlaying {
         String al = md.getString(MediaMetadata.METADATA_KEY_ALBUM);
         String nt = t == null ? "" : t;
         String id = md.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
-        boolean changed;
+        boolean changed = false;
         if (id != null && !id.isEmpty()) {
             changed = !id.equals(mediaId);
             mediaId = id;
-        } else {
-            changed = !nt.equals(title);
         }
+        // Without a stable media id, hosts rewrite the title with lyric lines and other
+        // transient text. Treating that as a track change cleared the lyric document and
+        // made the line flicker. Track changes are detected from the title in refreshInner,
+        // and SuperLyric delivers its own document per track.
         if (changed) {
             lrc = null;
             SuperLyricSource.onTrackChanged();

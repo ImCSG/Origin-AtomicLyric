@@ -224,6 +224,9 @@ object SuperLyricSource {
                 + " title=[" + trim(doc.title) + "] first=[" + trim(texts[0]) + "]")
             Logx.i("superlyric frame " + src.size + " lines id=" + id)
         }
+        if (id == lastId && lrc != null && NowPlaying.lrc == null) {
+            NowPlaying.lrc = lrc
+        }
         var pos = view.position
         val lines = lrc.lines
         if (pos <= 0L) {
