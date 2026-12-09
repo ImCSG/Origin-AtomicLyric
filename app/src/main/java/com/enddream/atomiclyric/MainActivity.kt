@@ -1363,7 +1363,7 @@ private fun AboutPage(ui: UiState) {
     var upAvatar by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(Unit) {
         val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            loadBitmap("https://github.com/bilibilicsg.png?size=200") to
+            loadBitmap("https://github.com/ImCSG.png?size=200") to
                 loadBitmap("https://github.com/ENDDREAM-ZM.png?size=200")
         }
         avatar = loaded.first
@@ -1373,9 +1373,9 @@ private fun AboutPage(ui: UiState) {
     val scrollState = rememberScrollState()
     val fade = with(LocalDensity.current) { 360.dp.toPx() }
     val bgAlpha = (1f - scrollState.value / fade).coerceIn(0f, 1f)
-    val devUrl = "https://github.com/bilibilicsg"
+    val devUrl = "https://github.com/ImCSG"
     val upDevUrl = "https://github.com/ENDDREAM-ZM"
-    val repoUrl = "https://github.com/bilibilicsg/Origin-AtomicLyric"
+    val repoUrl = "https://github.com/ImCSG/Origin-AtomicLyric"
     val upstreamUrl = "https://github.com/ENDDREAM-ZM/Origin-AtomicLyric"
     val refs = listOf(
         Triple("Miuix", "0.9.4", "https://github.com/miuix-kotlin-multiplatform/miuix"),
@@ -1465,9 +1465,9 @@ private fun AboutPage(ui: UiState) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("bilibilicsg", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text("ImCSG", fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            "@bilibilicsg · 下游维护",
+                            "@ImCSG · 下游维护",
                             fontSize = 13.sp,
                             color = cs.onSurfaceVariantSummary,
                         )
@@ -1527,7 +1527,7 @@ private fun AboutPage(ui: UiState) {
             Card {
                 ArrowPreference(
                     title = "下游项目",
-                    summary = "github.com/bilibilicsg/Origin-AtomicLyric",
+                    summary = "github.com/ImCSG/Origin-AtomicLyric",
                     onClick = { openUrl(context, repoUrl) },
                 )
                 ArrowPreference(

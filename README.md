@@ -1,13 +1,13 @@
-> **这是 bilibilicsg 维护的下游版本（CSGv）。**
+> **这是 ImCSG 维护的下游版本（CSGv）。**
 >
-> - 下游项目：https://github.com/bilibilicsg/Origin-AtomicLyric
+> - 下游项目：https://github.com/ImCSG/Origin-AtomicLyric
 > - 上游项目（原作者 ENDDREAM-ZM）：https://github.com/ENDDREAM-ZM/Origin-AtomicLyric
 > - 基于上游 1.0.2 接手维护：修复了切歌歌词残留、卡第一句、岛进程被反复杀死等问题，补上了酷狗/酷狗概念版/网易云/QQ音乐的歌名与进度适配。
 > - 上游已停止维护；下载、反馈与更新以本下游仓库为准。
 
 ## 最新版本：1.0.2-CSGv7
 
-下载：[Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv7)
+下载：[Release v1.0.2-CSGv7](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv7)
 
 ### 相对上游 1.0.2 的主要改动
 
@@ -69,9 +69,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bilibilicsg/Origin-AtomicLyric/releases"><strong>下载与更新</strong></a> ·
+  <a href="https://github.com/ImCSG/Origin-AtomicLyric/releases"><strong>下载与更新</strong></a> ·
   <a href="#preview">界面展示</a> ·
-  <a href="https://github.com/bilibilicsg/Origin-AtomicLyric/issues">问题反馈</a>
+  <a href="https://github.com/ImCSG/Origin-AtomicLyric/issues">问题反馈</a>
 </p>
 
 ---
