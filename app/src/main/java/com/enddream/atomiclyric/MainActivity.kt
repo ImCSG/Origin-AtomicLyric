@@ -803,6 +803,12 @@ private fun IslandPage(ui: UiState) {
                     }
                 },
             ) { putCfg(cr, Config.KEY_WEIGHT, it.toInt()) }
+            SwitchPreference(
+                checked = Config.sysFont(),
+                onCheckedChange = { put(Config.KEY_SYSFONT, if (it) 1 else 0) },
+                title = "跟随系统字体",
+                summary = "使用原子岛自身的系统字体（手机字体设置里换的字体）；关闭则固定无衬线字体",
+            )
         }
 
         SmallTitle("滚动显示")

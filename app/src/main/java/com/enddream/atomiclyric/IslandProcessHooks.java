@@ -72,6 +72,12 @@ public final class IslandProcessHooks {
         long animBotAt;
         long keyAt;
         boolean keyHit;
+        Typeface vendorTf;
+        boolean tfCaptured;
+        int tfWeight = Integer.MIN_VALUE;
+        boolean tfItalic;
+        Typeface tfBase;
+        Typeface tf;
         int geoGw = -1;
         int geoLi = -1;
         int geoRi = -1;
@@ -477,23 +483,40 @@ public final class IslandProcessHooks {
     private static final java.util.regex.Pattern LOOSE = java.util.regex.Pattern.compile(
             "[\\s()（）\\[\\]【】·・,，.。!！?？~～]");
 
-    private static int tfWeight = Integer.MIN_VALUE;
-    private static boolean tfItalic;
-    private static Typeface tfCache;
-
-    private static Typeface typeface() {
+    /** 字体缓存放在 Slot 里：左右栏取到的系统字体可能不同，避免两槽交替重建并反复 setTypeface。 */
+    private static Typeface typeface(Slot s, Typeface base) {
         int w = Config.weight();
         boolean it = Config.italic();
-        Typeface t = tfCache;
-        if (t != null && tfWeight == w && tfItalic == it) {
+        Typeface t = s.tf;
+        if (t != null && s.tfWeight == w && s.tfItalic == it && s.tfBase == base) {
             return t;
         }
-        String family = w == 2 ? "sans-serif-black" : w == 1 ? "sans-serif-medium" : "sans-serif";
-        t = Typeface.create(family, it ? Typeface.ITALIC : Typeface.NORMAL);
-        tfWeight = w;
-        tfItalic = it;
-        tfCache = t;
+        if (base != null) {
+            // 跟随系统字体：在系统/岛自身字体族上套用字重与斜体，保留用户字体。
+            int style = it ? Typeface.ITALIC : Typeface.NORMAL;
+            if (w >= 1) {
+                style |= Typeface.BOLD;
+            }
+            t = Typeface.create(base, style);
+            if (t == null) {
+                t = base;
+            }
+        } else {
+            String family = w == 2 ? "sans-serif-black" : w == 1 ? "sans-serif-medium" : "sans-serif";
+            t = Typeface.create(family, it ? Typeface.ITALIC : Typeface.NORMAL);
+        }
+        s.tfWeight = w;
+        s.tfItalic = it;
+        s.tfBase = base;
+        s.tf = t;
         return t;
+    }
+
+    private static Typeface fontBaseOf(Slot s) {
+        if (!Config.sysFont()) {
+            return null;
+        }
+        return s.vendorTf != null ? s.vendorTf : Typeface.DEFAULT;
     }
 
     private static int styleSig(float sizeDp, boolean marquee) {
@@ -508,11 +531,14 @@ public final class IslandProcessHooks {
         if (marquee) {
             sig |= 1 << 12;
         }
+        if (Config.sysFont()) {
+            sig |= 1 << 13;
+        }
         return sig;
     }
 
-    private static void styleText(TextView tv, float sizeDp, boolean marquee) {
-        Typeface tf = typeface();
+    private static void styleText(TextView tv, float sizeDp, boolean marquee, Slot s, Typeface base) {
+        Typeface tf = typeface(s, base);
         if (tv.getTypeface() != tf) {
             tv.setTypeface(tf);
         }
@@ -1004,12 +1030,12 @@ public final class IslandProcessHooks {
                 boolean sameTop = s.lastTop.equals(top);
                 boolean sameBottom = s.lastBottom.equals(bottom);
                 if (s.topSig != topSig) {
-                    styleText(s.top, Config.fontDp(), scrollLine);
+                    styleText(s.top, Config.fontDp(), scrollLine, s, fontBaseOf(s));
                     s.topSig = topSig;
                     s.fitTopSig = Integer.MIN_VALUE;
                 }
                 if (s.botSig != botSig) {
-                    styleText(s.bottom, Config.fontDp() * Config.lineScale(), false);
+                    styleText(s.bottom, Config.fontDp() * Config.lineScale(), false, s, fontBaseOf(s));
                     s.botSig = botSig;
                     s.fitBotSig = Integer.MIN_VALUE;
                 }
@@ -1437,6 +1463,18 @@ public final class IslandProcessHooks {
             boolean isText = n.contains("TextView") || n.contains("TextSwitcher");
             boolean isWave = n.contains("MusicWaveView");
             if (isText) {
+                if (Config.sysFont()) {
+                    TextView src = findFontSource(c, 3);
+                    if (src != null) {
+                        Typeface tf = src.getTypeface();
+                        if (!mine.tfCaptured || mine.vendorTf != tf) {
+                            mine.vendorTf = tf;
+                            mine.tfCaptured = true;
+                            mine.topSig = Integer.MIN_VALUE;
+                            mine.botSig = Integer.MIN_VALUE;
+                        }
+                    }
+                }
                 if (c.getAlpha() != 0f) {
                     HIDDEN.put(c, c.getAlpha());
                     c.setAlpha(0f);
@@ -1453,6 +1491,23 @@ public final class IslandProcessHooks {
                 }
             }
         }
+    }
+
+    /** 找厂商文字控件的字体来源；不要求文字非空，空标题时也能先捕获字体。 */
+    private static TextView findFontSource(View v, int depth) {
+        if (v instanceof TextView) {
+            return (TextView) v;
+        }
+        if (depth > 0 && v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                TextView t = findFontSource(vg.getChildAt(i), depth - 1);
+                if (t != null) {
+                    return t;
+                }
+            }
+        }
+        return null;
     }
 
     private static void restoreVendorText(ViewGroup g) {

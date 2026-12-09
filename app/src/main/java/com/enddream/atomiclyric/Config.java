@@ -312,6 +312,13 @@ public final class Config {
         return getInt(KEY_ITALIC, 0) == 1;
     }
 
+    public static final String KEY_SYSFONT = "atomiclyric_sysfont";
+
+    /** 歌词字体跟随原子岛自身的系统字体（vivo 字体设置里换的字体）。 */
+    public static boolean sysFont() {
+        return getInt(KEY_SYSFONT, 1) != 0;
+    }
+
     public static boolean karaoke() {
         return getInt(KEY_KARAOKE, 0) == 1;
     }
