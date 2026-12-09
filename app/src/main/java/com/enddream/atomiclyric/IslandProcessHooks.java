@@ -60,6 +60,25 @@ public final class IslandProcessHooks {
         int lastGw;
         int calW;
         int settle;
+        String lastTop = "";
+        String lastBottom = "";
+        int topSig = Integer.MIN_VALUE;
+        int botSig = Integer.MIN_VALUE;
+        int fitTopW = -1;
+        int fitBotW = -1;
+        int fitTopSig = Integer.MIN_VALUE;
+        int fitBotSig = Integer.MIN_VALUE;
+        long animTopAt;
+        long animBotAt;
+        long keyAt;
+        boolean keyHit;
+        int geoGw = -1;
+        int geoLi = -1;
+        int geoRi = -1;
+        int geoLm;
+        int geoRm;
+        long geoAt;
+        final int[] loc = new int[2];
 
         Slot(LinearLayout box, TextView top, TextView bottom) {
             this.box = box;
@@ -325,6 +344,7 @@ public final class IslandProcessHooks {
     private static void tryInject(Object self, boolean left) {
         try {
             if (self instanceof ViewGroup) {
+                invalidateKey((ViewGroup) self);
                 inject((ViewGroup) self, left);
             }
         } catch (Throwable t) {
@@ -454,12 +474,46 @@ public final class IslandProcessHooks {
         }
     }
 
-    private static void styleText(TextView tv, float sizeDp, boolean marquee) {
+    private static final java.util.regex.Pattern LOOSE = java.util.regex.Pattern.compile(
+            "[\\s()（）\\[\\]【】·・,，.。!！?？~～]");
+
+    private static int tfWeight = Integer.MIN_VALUE;
+    private static boolean tfItalic;
+    private static Typeface tfCache;
+
+    private static Typeface typeface() {
         int w = Config.weight();
-        int style = Config.italic() ? Typeface.ITALIC : Typeface.NORMAL;
+        boolean it = Config.italic();
+        Typeface t = tfCache;
+        if (t != null && tfWeight == w && tfItalic == it) {
+            return t;
+        }
         String family = w == 2 ? "sans-serif-black" : w == 1 ? "sans-serif-medium" : "sans-serif";
-        Typeface tf = Typeface.create(family, style);
-        if (!tf.equals(tv.getTypeface())) {
+        t = Typeface.create(family, it ? Typeface.ITALIC : Typeface.NORMAL);
+        tfWeight = w;
+        tfItalic = it;
+        tfCache = t;
+        return t;
+    }
+
+    private static int styleSig(float sizeDp, boolean marquee) {
+        int sig = Math.round(sizeDp * 4f) & 0xFF;
+        sig |= (Config.weight() & 3) << 8;
+        if (Config.italic()) {
+            sig |= 1 << 10;
+        }
+        if (Config.color() != 0) {
+            sig |= 1 << 11;
+        }
+        if (marquee) {
+            sig |= 1 << 12;
+        }
+        return sig;
+    }
+
+    private static void styleText(TextView tv, float sizeDp, boolean marquee) {
+        Typeface tf = typeface();
+        if (tv.getTypeface() != tf) {
             tv.setTypeface(tf);
         }
         int color = Config.color() == 1 ? 0xFFD0D0D0 : 0xFFFFFFFF;
@@ -501,6 +555,10 @@ public final class IslandProcessHooks {
 
     private static int dp(Context ctx, int v) {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private static float dpF(Context ctx, float v) {
+        return v * ctx.getResources().getDisplayMetrics().density;
     }
 
     private static String beanKeyOf(ViewGroup g) {
@@ -570,15 +628,34 @@ public final class IslandProcessHooks {
         }
     }
 
-    private static boolean walkmanOf(ViewGroup g) {
+    private static boolean walkmanOf(ViewGroup g, Slot s) {
+        long now = SystemClock.elapsedRealtime();
+        if (s.keyAt > 0L && now - s.keyAt < 1500L) {
+            return s.keyHit;
+        }
         String key = beanKeyOf(g);
+        boolean hit;
         if (WALKMAN.equals(key)) {
-            return true;
+            hit = true;
+        } else if (!key.isEmpty()) {
+            hit = false;
+        } else {
+            hit = beanSourceOf(g);
         }
-        if (!key.isEmpty()) {
-            return false;
+        s.keyAt = now;
+        s.keyHit = hit;
+        return hit;
+    }
+
+    private static void invalidateKey(ViewGroup g) {
+        Slot s = LEFT.get(g);
+        if (s != null) {
+            s.keyAt = 0L;
         }
-        return beanSourceOf(g);
+        s = RIGHT.get(g);
+        if (s != null) {
+            s.keyAt = 0L;
+        }
     }
 
     private static boolean beanSourceOf(ViewGroup g) {
@@ -641,6 +718,7 @@ public final class IslandProcessHooks {
             return;
         }
         refreshing = true;
+        refreshGen++;
         try {
             refreshInner();
         } finally {
@@ -883,6 +961,7 @@ public final class IslandProcessHooks {
             nativeApply(map, top, bottom, on);
             return;
         }
+        boolean enabled = Config.enabled();
         for (Map.Entry<ViewGroup, Slot> e : map.entrySet()) {
             ViewGroup g = e.getKey();
             Slot s = e.getValue();
@@ -890,14 +969,18 @@ public final class IslandProcessHooks {
                 continue;
             }
             try {
-                boolean show = on && walkmanOf(g) && (!top.isEmpty() || !bottom.isEmpty());
+                boolean show = on && walkmanOf(g, s) && (!top.isEmpty() || !bottom.isEmpty());
+                long now = SystemClock.elapsedRealtime();
                 if (!show) {
-                    long since = SystemClock.elapsedRealtime() - lastShowAt;
-                    if (Config.enabled() && s.box.getVisibility() == View.VISIBLE
-                            && (on || since < 6000L)) {
+                    long since = now - lastShowAt;
+                    if (enabled && s.box.getVisibility() == View.VISIBLE && (on || since < 6000L)) {
                         if (on) {
-                            s.top.setAlpha(0f);
-                            s.bottom.setAlpha(0f);
+                            if (s.top.getAlpha() != 0f) {
+                                s.top.setAlpha(0f);
+                            }
+                            if (s.bottom.getAlpha() != 0f) {
+                                s.bottom.setAlpha(0f);
+                            }
                         }
                         continue;
                     }
@@ -907,9 +990,7 @@ public final class IslandProcessHooks {
                     restoreVendorText(g);
                     continue;
                 }
-                lastShowAt = SystemClock.elapsedRealtime();
-                s.top.setAlpha(1f);
-                s.bottom.setAlpha(1f);
+                lastShowAt = now;
                 if (s.box.getParent() == null) {
                     if (!g.isAttachedToWindow()) {
                         continue;
@@ -918,27 +999,60 @@ public final class IslandProcessHooks {
                 }
                 layoutBox(g, s);
                 boolean scrollLine = Config.scroll() && !Config.fit() && top.equals(currentLine());
-                styleText(s.top, Config.fontDp(), scrollLine);
-                styleText(s.bottom, Config.fontDp() * Config.lineScale(), false);
-                if (!TextUtils.equals(String.valueOf(s.top.getText()), top)) {
-                    s.top.setText(decorate(top, true));
-                    s.top.setSelected(false);
-                    animate(s.top);
+                int topSig = styleSig(Config.fontDp(), scrollLine);
+                int botSig = styleSig(Config.fontDp() * Config.lineScale(), false);
+                boolean sameTop = s.lastTop.equals(top);
+                boolean sameBottom = s.lastBottom.equals(bottom);
+                if (s.topSig != topSig) {
+                    styleText(s.top, Config.fontDp(), scrollLine);
+                    s.topSig = topSig;
+                    s.fitTopSig = Integer.MIN_VALUE;
                 }
-                if (!TextUtils.equals(String.valueOf(s.bottom.getText()), bottom)) {
+                if (s.botSig != botSig) {
+                    styleText(s.bottom, Config.fontDp() * Config.lineScale(), false);
+                    s.botSig = botSig;
+                    s.fitBotSig = Integer.MIN_VALUE;
+                }
+                boolean liveTop = !top.isEmpty() && karaokeIndex(top, true) >= 0;
+                if (!sameTop || liveTop) {
+                    s.top.setText(decorate(top, true));
+                    s.top.setSelected(scrollLine);
+                    if (!sameTop) {
+                        s.lastTop = top;
+                        s.animTopAt = now;
+                        animate(s.top);
+                    }
+                } else if (now - s.animTopAt > 320L && s.top.getAlpha() != 1f
+                        && s.top.getVisibility() == View.VISIBLE) {
+                    s.top.setAlpha(1f);
+                }
+                if (!sameBottom) {
                     s.bottom.setText(decorate(bottom, false));
+                    s.lastBottom = bottom;
                     s.bottom.setSelected(false);
+                    s.animBotAt = now;
                     animate(s.bottom);
+                } else if (now - s.animBotAt > 320L && s.bottom.getAlpha() != 1f
+                        && s.bottom.getVisibility() == View.VISIBLE) {
+                    s.bottom.setAlpha(1f);
                 }
                 if (isLeft(g)) {
-                    if (fit) {
+                    if (fit && (!sameBottom || s.fitBotW != s.width || s.fitBotSig != botSig)) {
                         fitText(s.bottom, s.width);
+                        s.fitBotW = s.width;
+                        s.fitBotSig = botSig;
                     }
                 } else {
-                    if (!scrollLine) {
+                    if (!scrollLine && (!sameTop || s.fitTopW != s.width || s.fitTopSig != topSig)) {
                         fitFixed(s.top, s.width);
+                        s.fitTopW = s.width;
+                        s.fitTopSig = topSig;
                     }
-                    fitFixed(s.bottom, s.width);
+                    if (!sameBottom || s.fitBotW != s.width || s.fitBotSig != botSig) {
+                        fitFixed(s.bottom, s.width);
+                        s.fitBotW = s.width;
+                        s.fitBotSig = botSig;
+                    }
                 }
                 s.top.setVisibility(top.isEmpty() ? View.GONE : View.VISIBLE);
                 s.bottom.setVisibility(bottom.isEmpty() ? View.GONE : View.VISIBLE);
@@ -960,52 +1074,66 @@ public final class IslandProcessHooks {
         }
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
         Context ctx = g.getContext();
-        int lm = dp(ctx, 4);
-        int rm = dp(ctx, 6);
-        try {
-            int[] loc = new int[2];
-            g.getLocationOnScreen(loc);
-            int gLeft = loc[0];
-            int gRight = loc[0] + g.getWidth();
-            int holeLeft = 0;
-            int holeRight = 0;
-            WindowInsets wi = g.getRootWindowInsets();
-            DisplayCutout dc = wi == null ? null : wi.getDisplayCutout();
-            if (dc != null && !dc.getBoundingRects().isEmpty()) {
-                Rect r = dc.getBoundingRects().get(0);
-                if (r.right > r.left) {
-                    holeLeft = r.left;
-                    holeRight = r.right;
+        int gw = g.getWidth();
+        long now = SystemClock.elapsedRealtime();
+        int li = Config.leftInset();
+        int ri = Config.rightInset();
+        // 几何（挖孔、左右留白）只在尺寸/设置变化时重算，避免每 300ms 反射整棵视图树。
+        if (s.geoAt == 0L || s.geoGw != gw || s.geoLi != li || s.geoRi != ri
+                || now - s.geoAt > 2000L) {
+            int lm = dp(ctx, 4);
+            int rm = dp(ctx, 6);
+            try {
+                g.getLocationOnScreen(s.loc);
+                int gLeft = s.loc[0];
+                int gRight = s.loc[0] + gw;
+                int holeLeft = 0;
+                int holeRight = 0;
+                WindowInsets wi = g.getRootWindowInsets();
+                DisplayCutout dc = wi == null ? null : wi.getDisplayCutout();
+                if (dc != null && !dc.getBoundingRects().isEmpty()) {
+                    Rect r = dc.getBoundingRects().get(0);
+                    if (r.right > r.left) {
+                        holeLeft = r.left;
+                        holeRight = r.right;
+                    }
                 }
+                int cut = centerCutout(g);
+                if (cut > 0 || holeRight > holeLeft) {
+                    int cx = holeRight > holeLeft
+                            ? (holeLeft + holeRight) / 2
+                            : g.getResources().getDisplayMetrics().widthPixels / 2;
+                    int squareLeft = cx - cut / 2;
+                    int squareRight = cx + cut / 2;
+                    if (holeLeft > 0) {
+                        squareLeft = Math.min(squareLeft, holeLeft);
+                    }
+                    if (holeRight > holeLeft) {
+                        squareRight = Math.max(squareRight, holeRight);
+                    }
+                    if (isLeft(g)) {
+                        rm = Math.max(dp(ctx, 2), gRight - squareLeft + dp(ctx, 2));
+                    } else {
+                        lm = Math.max(dp(ctx, 2), squareRight - gLeft + dp(ctx, ri));
+                    }
+                }
+            } catch (Throwable ignored) {
             }
-            int cut = centerCutout(g);
-            if (cut > 0 || holeRight > holeLeft) {
-                int cx = holeRight > holeLeft
-                        ? (holeLeft + holeRight) / 2
-                        : g.getResources().getDisplayMetrics().widthPixels / 2;
-                int squareLeft = cx - cut / 2;
-                int squareRight = cx + cut / 2;
-                if (holeLeft > 0) {
-                    squareLeft = Math.min(squareLeft, holeLeft);
-                }
-                if (holeRight > holeLeft) {
-                    squareRight = Math.max(squareRight, holeRight);
-                }
-                if (isLeft(g)) {
-                    rm = Math.max(dp(ctx, 2), gRight - squareLeft + dp(ctx, 2));
-                } else {
-                    lm = Math.max(dp(ctx, 2), squareRight - gLeft + dp(ctx, Config.rightInset()));
-                }
+            if (!isLeft(g)) {
+                lm += dp(ctx, li);
             }
-        } catch (Throwable ignored) {
+            s.geoLm = lm;
+            s.geoRm = rm;
+            s.geoGw = gw;
+            s.geoLi = li;
+            s.geoRi = ri;
+            s.geoAt = now;
         }
+        int lm = s.geoLm;
+        int rm = s.geoRm;
         boolean wrap = isLeft(g) && !Config.scroll();
-        if (!isLeft(g)) {
-            lm += dp(ctx, Config.leftInset());
-        }
         int boxW = wrap ? ViewGroup.LayoutParams.WRAP_CONTENT : boxWidthPx(g, s, lm, rm);
         if (!wrap) {
-            int gw = g.getWidth();
             if (gw == s.lastGw) {
                 if (s.settle < 3) {
                     s.settle++;
@@ -1023,7 +1151,7 @@ public final class IslandProcessHooks {
                 boxW = s.calW;
             }
         }
-        s.width = boxW > 0 ? boxW : Math.max(0, g.getWidth() - lm - rm);
+        s.width = boxW > 0 ? boxW : Math.max(0, gw - lm - rm);
         boolean widthChanged = boxW > 0 && lp.width != boxW;
         if (lp.leftMargin != lm || lp.rightMargin != rm || widthChanged) {
             lp.leftMargin = lm;
@@ -1032,6 +1160,30 @@ public final class IslandProcessHooks {
                 lp.width = boxW;
             }
             s.box.setLayoutParams(lp);
+        }
+        // 左栏整体位置微调（只移动自绘文字，不影响厂商控件布局）。
+        if (isLeft(g)) {
+            float tx = dpF(ctx, Config.leftX());
+            float ty = dpF(ctx, Config.leftY());
+            if (s.box.getTranslationX() != tx) {
+                s.box.setTranslationX(tx);
+            }
+            if (s.box.getTranslationY() != ty) {
+                s.box.setTranslationY(ty);
+            }
+        } else if (s.box.getTranslationX() != 0f || s.box.getTranslationY() != 0f) {
+            s.box.setTranslationX(0f);
+            s.box.setTranslationY(0f);
+        }
+        // 上下两行间距。
+        ViewGroup.LayoutParams glp = s.bottom.getLayoutParams();
+        if (glp instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams blp = (LinearLayout.LayoutParams) glp;
+            int gap = dp(ctx, Config.lineGap());
+            if (blp.topMargin != gap) {
+                blp.topMargin = gap;
+                s.bottom.setLayoutParams(blp);
+            }
         }
     }
 
@@ -1109,8 +1261,19 @@ public final class IslandProcessHooks {
         }
     }
 
+    private static final Map<View, String> NAMES = new WeakHashMap<>();
+
+    private static String nameOf(View v) {
+        String n = NAMES.get(v);
+        if (n == null) {
+            n = v.getClass().getSimpleName();
+            NAMES.put(v, n);
+        }
+        return n;
+    }
+
     private static boolean isWave(View v) {
-        return v != null && v.getClass().getSimpleName().contains("MusicWaveView");
+        return v != null && nameOf(v).contains("MusicWaveView");
     }
 
     private static View findWave(ViewGroup g) {
@@ -1182,26 +1345,37 @@ public final class IslandProcessHooks {
         return Math.max(dp(g.getContext(), 32), w);
     }
 
-    private static CharSequence decorate(String text, boolean top) {
-        if (text == null) {
-            return "";
-        }
-        if (!Config.karaoke() || !top) {
-            return text;
+    private static int karaokeIndex(String text, boolean top) {
+        if (text == null || !Config.karaoke() || !top) {
+            return -1;
         }
         Lrc lrc = NowPlaying.lrc;
         long pos = linePosition();
         if (lrc == null || pos <= 0) {
-            return text;
+            return -1;
         }
         int i = lrc.indexAt(pos);
         if (i < 0 || i >= lrc.lines.length) {
-            return text;
+            return -1;
         }
         Lrc.Line cur = lrc.lines[i];
         if (cur.text == null || !cur.text.equals(text)) {
+            return -1;
+        }
+        return i;
+    }
+
+    private static CharSequence decorate(String text, boolean top) {
+        if (text == null) {
+            return "";
+        }
+        int i = karaokeIndex(text, top);
+        if (i < 0) {
             return text;
         }
+        Lrc lrc = NowPlaying.lrc;
+        long pos = linePosition();
+        Lrc.Line cur = lrc.lines[i];
         long start = cur.time;
         long end = i + 1 < lrc.lines.length ? lrc.lines[i + 1].time : start + 4000L;
         if (end <= start) {
@@ -1259,7 +1433,7 @@ public final class IslandProcessHooks {
             if (c == null || c == mine.box) {
                 continue;
             }
-            String n = c.getClass().getSimpleName();
+            String n = nameOf(c);
             boolean isText = n.contains("TextView") || n.contains("TextSwitcher");
             boolean isWave = n.contains("MusicWaveView");
             if (isText) {
@@ -1351,12 +1525,21 @@ public final class IslandProcessHooks {
         if (lrc == null || lrc.lines == null) {
             return false;
         }
-        for (Lrc.Line l : lrc.lines) {
-            if (l != null && l.text != null && s.equals(l.text.trim())) {
-                return true;
+        java.util.HashSet<String> set = lyricSet;
+        if (set == null || lyricSetLrc != lrc) {
+            set = new java.util.HashSet<>(Math.max(16, lrc.lines.length * 2));
+            for (Lrc.Line l : lrc.lines) {
+                if (l != null && l.text != null) {
+                    String x = l.text.trim();
+                    if (!x.isEmpty()) {
+                        set.add(x);
+                    }
+                }
             }
+            lyricSet = set;
+            lyricSetLrc = lrc;
         }
-        return false;
+        return set.contains(s);
     }
 
     private static long widgetPosition() {
@@ -1375,7 +1558,30 @@ public final class IslandProcessHooks {
 
     private static String posSrc = "";
 
+    private static Lrc lyricSetLrc;
+    private static java.util.HashSet<String> lyricSet;
+    private static long refreshGen;
+    private static long clGen = -1L;
+    private static long nlGen = -1L;
+    private static long posGen = -1L;
+    private static long posVal;
+    private static String clVal = "";
+    private static String nlVal = "";
+
     private static long linePosition() {
+        long g0 = refreshGen;
+        if (g0 > 0 && posGen == g0) {
+            return posVal;
+        }
+        long v = computeLinePosition();
+        if (g0 > 0) {
+            posGen = g0;
+            posVal = v;
+        }
+        return v;
+    }
+
+    private static long computeLinePosition() {
         long inApp = MetaBus.position(NowPlaying.pkg);
         if (inApp >= 0L) {
             posSrc = "app";
@@ -1400,13 +1606,43 @@ public final class IslandProcessHooks {
         return pos;
     }
 
+    private static String looseA = "\u0001";
+    private static String looseB = "\u0001";
+    private static boolean looseResult;
+
+    private static String looseOf(String s) {
+        return LOOSE.matcher(s).replaceAll("").toLowerCase();
+    }
+
     private static boolean loosely(String a, String b) {
-        String x = a.replaceAll("[\\s()（）\\[\\]【】·・,，.。!！?？~～]", "").toLowerCase();
-        String y = b.replaceAll("[\\s()（）\\[\\]【】·・,，.。!！?？~～]", "").toLowerCase();
-        return !x.isEmpty() && !y.isEmpty() && (x.contains(y) || y.contains(x));
+        String x0 = a == null ? "" : a;
+        String y0 = b == null ? "" : b;
+        if (looseA.equals(x0) && looseB.equals(y0)) {
+            return looseResult;
+        }
+        String x = looseOf(x0);
+        String y = looseOf(y0);
+        boolean r = !x.isEmpty() && !y.isEmpty() && (x.contains(y) || y.contains(x));
+        looseA = x0;
+        looseB = y0;
+        looseResult = r;
+        return r;
     }
 
     private static String currentLine() {
+        long g0 = refreshGen;
+        if (g0 > 0 && clGen == g0) {
+            return clVal;
+        }
+        String v = computeCurrentLine();
+        if (g0 > 0) {
+            clGen = g0;
+            clVal = v;
+        }
+        return v;
+    }
+
+    private static String computeCurrentLine() {
         Lrc lrc = NowPlaying.lrc;
         long pos = linePosition();
         if (lrc != null && pos >= 0) {
@@ -1428,6 +1664,19 @@ public final class IslandProcessHooks {
     }
 
     private static String nextLine() {
+        long g0 = refreshGen;
+        if (g0 > 0 && nlGen == g0) {
+            return nlVal;
+        }
+        String v = computeNextLine();
+        if (g0 > 0) {
+            nlGen = g0;
+            nlVal = v;
+        }
+        return v;
+    }
+
+    private static String computeNextLine() {
         Lrc lrc = NowPlaying.lrc;
         long pos = linePosition();
         if (lrc == null || pos <= 0) {

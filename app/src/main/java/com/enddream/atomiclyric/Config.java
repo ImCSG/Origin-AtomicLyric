@@ -33,6 +33,9 @@ public final class Config {
     public static final String KEY_TRANS = "atomiclyric_trans";
     public static final String KEY_RIGHT_INSET = "atomiclyric_right_inset";
     public static final String KEY_LEFT_INSET = "atomiclyric_left_inset";
+    public static final String KEY_LEFT_X = "atomiclyric_left_x";
+    public static final String KEY_LEFT_Y = "atomiclyric_left_y";
+    public static final String KEY_LINE_GAP = "atomiclyric_line_gap";
 
     private Config() {
     }
@@ -384,6 +387,39 @@ public final class Config {
         }
         if (v > 32) {
             v = 32;
+        }
+        return v;
+    }
+
+    public static int leftX() {
+        int v = getInt(KEY_LEFT_X, 0);
+        if (v < -16) {
+            v = -16;
+        }
+        if (v > 24) {
+            v = 24;
+        }
+        return v;
+    }
+
+    public static int leftY() {
+        int v = getInt(KEY_LEFT_Y, 0);
+        if (v < -12) {
+            v = -12;
+        }
+        if (v > 12) {
+            v = 12;
+        }
+        return v;
+    }
+
+    public static int lineGap() {
+        int v = getInt(KEY_LINE_GAP, 1);
+        if (v < 0) {
+            v = 0;
+        }
+        if (v > 8) {
+            v = 8;
         }
         return v;
     }

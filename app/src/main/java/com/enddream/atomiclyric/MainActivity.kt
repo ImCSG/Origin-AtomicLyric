@@ -732,6 +732,34 @@ private fun IslandPage(ui: UiState) {
             ) { putCfg(cr, Config.KEY_LEFT_INSET, it.toInt()) }
         }
 
+        SmallTitle("位置微调")
+        Card {
+            SliderRow(
+                title = "左栏水平偏移",
+                value = Config.leftX().toFloat(),
+                range = -16f..24f,
+                steps = 40,
+                defaultValue = 0f,
+                format = { sign(it.toInt()) + "dp" },
+            ) { putCfg(cr, Config.KEY_LEFT_X, it.toInt()) }
+            SliderRow(
+                title = "左栏上下偏移",
+                value = Config.leftY().toFloat(),
+                range = -12f..12f,
+                steps = 24,
+                defaultValue = 0f,
+                format = { sign(it.toInt()) + "dp" },
+            ) { putCfg(cr, Config.KEY_LEFT_Y, it.toInt()) }
+            SliderRow(
+                title = "歌词两行间距",
+                value = Config.lineGap().toFloat(),
+                range = 0f..8f,
+                steps = 8,
+                defaultValue = 1f,
+                format = { it.toInt().toString() + "dp" },
+            ) { putCfg(cr, Config.KEY_LINE_GAP, it.toInt()) }
+        }
+
         SmallTitle("文字样式")
         Card {
             SliderRow(
@@ -1054,6 +1082,8 @@ private fun ThemePage(ui: UiState) {
         }
     }
 }
+
+private fun sign(v: Int): String = if (v > 0) "+$v" else v.toString()
 
 @Composable
 private fun SliderRow(
