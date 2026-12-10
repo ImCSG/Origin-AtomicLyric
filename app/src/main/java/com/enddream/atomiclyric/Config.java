@@ -33,8 +33,7 @@ public final class Config {
     public static final String KEY_TRANS = "atomiclyric_trans";
     public static final String KEY_RIGHT_INSET = "atomiclyric_right_inset";
     public static final String KEY_LEFT_INSET = "atomiclyric_left_inset";
-    public static final String KEY_LEFT_X = "atomiclyric_left_x";
-    public static final String KEY_LEFT_Y = "atomiclyric_left_y";
+    public static final String KEY_OFFSET_TARGET = "atomiclyric_offset_target";
     public static final String KEY_LINE_GAP = "atomiclyric_line_gap";
 
     private Config() {
@@ -130,6 +129,25 @@ public final class Config {
         CACHE.clear();
     }
 
+    /** 设置页写完配置后调用，避免同进程 UI 继续读到 1.5 秒旧缓存。 */
+    public static void invalidate() {
+        CACHE.clear();
+        FILE_CHECK = 0L;
+        FILE_AT = -1L;
+    }
+
+    /** Xposed 远程偏好不会自动刷新，缓存过期时主动 reload 一次。 */
+    private static void reloadRemote() {
+        android.content.SharedPreferences rp = REMOTE;
+        if (rp == null) {
+            return;
+        }
+        try {
+            rp.getClass().getMethod("reload").invoke(rp);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static int getInt(String key, int def) {
         Source s = sSource;
         if (s != null) {
@@ -143,6 +161,7 @@ public final class Config {
         if (hit != null && now - hit[1] < 1500L) {
             return (int) hit[0];
         }
+        reloadRemote();
         Integer file = fileCfg().get(key);
         if (file != null) {
             CACHE.put(key, new long[]{file, now});
@@ -398,26 +417,9 @@ public final class Config {
         return v;
     }
 
-    public static int leftX() {
-        int v = getInt(KEY_LEFT_X, 0);
-        if (v < -16) {
-            v = -16;
-        }
-        if (v > 24) {
-            v = 24;
-        }
-        return v;
-    }
-
-    public static int leftY() {
-        int v = getInt(KEY_LEFT_Y, 0);
-        if (v < -12) {
-            v = -12;
-        }
-        if (v > 12) {
-            v = 12;
-        }
-        return v;
+    public static int offsetTarget() {
+        // 默认跟随 v8 原有行为：首字偏移作用于右栏；关闭开关后才调左栏。
+        return getInt(KEY_OFFSET_TARGET, 1) == 1 ? 1 : 0;
     }
 
     public static int lineGap() {

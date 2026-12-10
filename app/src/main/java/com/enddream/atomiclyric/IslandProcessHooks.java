@@ -2,6 +2,7 @@ package com.enddream.atomiclyric;
 
 import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -36,6 +37,10 @@ public final class IslandProcessHooks {
     private static final Map<ViewGroup, Slot> LEFT = new WeakHashMap<>();
     private static final Map<ViewGroup, Slot> RIGHT = new WeakHashMap<>();
     private static final Map<View, Float> HIDDEN = new WeakHashMap<>();
+    /** 两栏统一的系统字体基准：右栏的厂商标题文字能稳定拿到系统字体，左栏取不到时用它。 */
+    private static Typeface systemTf;
+    /** 基准字体版本：变化后让所有槽位的样式签名失效，下一轮重新 setTypeface。 */
+    private static int fontGen;
 
     private static boolean installed;
     private static volatile XposedModule MODULE;
@@ -80,10 +85,13 @@ public final class IslandProcessHooks {
         Typeface tf;
         int geoGw = -1;
         int geoLi = -1;
+        int geoOt = -1;
         int geoRi = -1;
         int geoLm;
         int geoRm;
         long geoAt;
+        int hideChildCount = -1;
+        long hideAt;
         final int[] loc = new int[2];
 
         Slot(LinearLayout box, TextView top, TextView bottom) {
@@ -388,6 +396,8 @@ public final class IslandProcessHooks {
             LinearLayout box = new LinearLayout(ctx);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setGravity(Gravity.CENTER_VERTICAL);
+            box.setClipChildren(false);
+            box.setClipToPadding(false);
             box.setVisibility(View.GONE);
             TextView top = makeText(ctx);
             TextView bottom = makeText(ctx);
@@ -447,13 +457,28 @@ public final class IslandProcessHooks {
                 tv.getResources().getDisplayMetrics());
         float cur = tv.getTextSize();
         if (cur < base - 0.5f) {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, base);
             cur = base;
         }
         float min = base * 0.78f;
-        while (cur > min && tv.getPaint().measureText(cs.toString()) > avail) {
-            cur = Math.max(min, cur - density * 0.5f);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, cur);
+        // 先在 Paint 上试算，只在结果变化时改一次 TextView，避免每句都触发多次 requestLayout。
+        Paint paint = tv.getPaint();
+        paint.setTextSize(cur);
+        if (paint.measureText(cs.toString()) <= avail) {
+            if (Math.abs(tv.getTextSize() - cur) > 0.5f) {
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, cur);
+            }
+            return;
+        }
+        float best = cur;
+        while (best > min) {
+            best = Math.max(min, best - density * 0.5f);
+            paint.setTextSize(best);
+            if (paint.measureText(cs.toString()) <= avail) {
+                break;
+            }
+        }
+        if (Math.abs(tv.getTextSize() - best) > 0.5f) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, best);
         }
     }
 
@@ -471,12 +496,20 @@ public final class IslandProcessHooks {
         float density = tv.getResources().getDisplayMetrics().density;
         float min = 6f * density;
         float size = tv.getTextSize();
-        for (int i = 0; i < 40 && size > min; i++) {
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
-            if (tv.getPaint().measureText(cs.toString()) <= avail) {
-                return;
+        Paint paint = tv.getPaint();
+        paint.setTextSize(size);
+        if (paint.measureText(cs.toString()) <= avail) {
+            return;
+        }
+        while (size > min) {
+            size = Math.max(min, size - density * 0.5f);
+            paint.setTextSize(size);
+            if (paint.measureText(cs.toString()) <= avail) {
+                break;
             }
-            size -= density * 0.5f;
+        }
+        if (Math.abs(tv.getTextSize() - size) > 0.5f) {
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
         }
     }
 
@@ -492,18 +525,22 @@ public final class IslandProcessHooks {
             return t;
         }
         if (base != null) {
-            // 跟随系统字体：在系统/岛自身字体族上套用字重与斜体，保留用户字体。
+            // 跟随系统字体：尽量在系统/岛自身字体上套字重与斜体；
+            // 自定义字体常常没有独立粗体/斜体字面，styleText 里再用 Paint 合成兜底。
             int style = it ? Typeface.ITALIC : Typeface.NORMAL;
-            if (w >= 1) {
+            if (w >= 2) {
                 style |= Typeface.BOLD;
             }
-            t = Typeface.create(base, style);
+            t = style == Typeface.NORMAL ? base : Typeface.create(base, style);
             if (t == null) {
                 t = base;
             }
         } else {
             String family = w == 2 ? "sans-serif-black" : w == 1 ? "sans-serif-medium" : "sans-serif";
             t = Typeface.create(family, it ? Typeface.ITALIC : Typeface.NORMAL);
+        }
+        if (s.tfBase != base) {
+            Dump.line("tf base sys=" + Config.sysFont() + " base=" + base + " t=" + t);
         }
         s.tfWeight = w;
         s.tfItalic = it;
@@ -515,6 +552,9 @@ public final class IslandProcessHooks {
     private static Typeface fontBaseOf(Slot s) {
         if (!Config.sysFont()) {
             return null;
+        }
+        if (systemTf != null) {
+            return systemTf;
         }
         return s.vendorTf != null ? s.vendorTf : Typeface.DEFAULT;
     }
@@ -534,6 +574,7 @@ public final class IslandProcessHooks {
         if (Config.sysFont()) {
             sig |= 1 << 13;
         }
+        sig ^= (fontGen & 0xFFFF) << 16;
         return sig;
     }
 
@@ -550,6 +591,37 @@ public final class IslandProcessHooks {
                 tv.getResources().getDisplayMetrics());
         if (Math.abs(tv.getTextSize() - px) > 0.5f) {
             tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp);
+        }
+        Paint paint = tv.getPaint();
+        boolean changed = false;
+        // 自定义系统字体没有粗体/斜体字面时，用合成样式保证开关仍然看得见变化。
+        int weight = Config.weight();
+        boolean custom = base != null;
+        boolean fakeBold = custom && weight >= 1;
+        Paint.Style wantStyle = custom && weight >= 2 ? Paint.Style.FILL_AND_STROKE : Paint.Style.FILL;
+        float wantStroke = custom && weight >= 2 ? 0.8f : 0f;
+        if (paint.isFakeBoldText() != fakeBold) {
+            paint.setFakeBoldText(fakeBold);
+            changed = true;
+        }
+        if (paint.getStyle() != wantStyle) {
+            paint.setStyle(wantStyle);
+            changed = true;
+        }
+        if (Math.abs(paint.getStrokeWidth() - wantStroke) > 0.01f) {
+            paint.setStrokeWidth(wantStroke);
+            changed = true;
+        }
+        float skew = 0f;
+        if (Config.italic() && (tf.getStyle() & Typeface.ITALIC) == 0) {
+            skew = -0.25f;
+        }
+        if (Math.abs(paint.getTextSkewX() - skew) > 0.001f) {
+            paint.setTextSkewX(skew);
+            changed = true;
+        }
+        if (changed) {
+            tv.invalidate();
         }
         if (marquee) {
             if (tv.getEllipsize() != TextUtils.TruncateAt.MARQUEE) {
@@ -770,6 +842,7 @@ public final class IslandProcessHooks {
     private static long trackChangedAt;
     private static long lastSrcLog;
     private static long lastFlushTick;
+    private static long lastTfLog;
     private static long lastShowAt;
 
     private static void refreshInner() {
@@ -1062,6 +1135,13 @@ public final class IslandProcessHooks {
                         && s.bottom.getVisibility() == View.VISIBLE) {
                     s.bottom.setAlpha(1f);
                 }
+                if (isLeft(g) && Config.sysFont() && systemTf != null
+                        && now - lastTfLog > 3000L) {
+                    lastTfLog = now;
+                    Dump.line("tf L eq=" + (s.top.getTypeface() == s.bottom.getTypeface())
+                            + " top=" + s.top.getTypeface() + " bot=" + s.bottom.getTypeface()
+                            + " base=" + systemTf);
+                }
                 if (isLeft(g)) {
                     if (fit && (!sameBottom || s.fitBotW != s.width || s.fitBotSig != botSig)) {
                         fitText(s.bottom, s.width);
@@ -1104,9 +1184,10 @@ public final class IslandProcessHooks {
         long now = SystemClock.elapsedRealtime();
         int li = Config.leftInset();
         int ri = Config.rightInset();
+        int ot = Config.offsetTarget();
         // 几何（挖孔、左右留白）只在尺寸/设置变化时重算，避免每 300ms 反射整棵视图树。
         if (s.geoAt == 0L || s.geoGw != gw || s.geoLi != li || s.geoRi != ri
-                || now - s.geoAt > 2000L) {
+                || s.geoOt != ot || now - s.geoAt > 2000L) {
             int lm = dp(ctx, 4);
             int rm = dp(ctx, 6);
             try {
@@ -1145,7 +1226,12 @@ public final class IslandProcessHooks {
                 }
             } catch (Throwable ignored) {
             }
-            if (!isLeft(g)) {
+            if (ot == 0) {
+                // 首字偏移默认调左栏；打开开关后调右栏。
+                if (isLeft(g)) {
+                    lm += dp(ctx, li);
+                }
+            } else if (!isLeft(g)) {
                 lm += dp(ctx, li);
             }
             s.geoLm = lm;
@@ -1153,6 +1239,7 @@ public final class IslandProcessHooks {
             s.geoGw = gw;
             s.geoLi = li;
             s.geoRi = ri;
+            s.geoOt = ot;
             s.geoAt = now;
         }
         int lm = s.geoLm;
@@ -1186,20 +1273,6 @@ public final class IslandProcessHooks {
                 lp.width = boxW;
             }
             s.box.setLayoutParams(lp);
-        }
-        // 左栏整体位置微调（只移动自绘文字，不影响厂商控件布局）。
-        if (isLeft(g)) {
-            float tx = dpF(ctx, Config.leftX());
-            float ty = dpF(ctx, Config.leftY());
-            if (s.box.getTranslationX() != tx) {
-                s.box.setTranslationX(tx);
-            }
-            if (s.box.getTranslationY() != ty) {
-                s.box.setTranslationY(ty);
-            }
-        } else if (s.box.getTranslationX() != 0f || s.box.getTranslationY() != 0f) {
-            s.box.setTranslationX(0f);
-            s.box.setTranslationY(0f);
         }
         // 上下两行间距。
         ViewGroup.LayoutParams glp = s.bottom.getLayoutParams();
@@ -1262,6 +1335,8 @@ public final class IslandProcessHooks {
             lp.gravity = Gravity.CENTER_VERTICAL;
             lp.leftMargin = dp(ctx, 4);
             lp.rightMargin = dp(ctx, 6);
+            s.box.setClipChildren(false);
+            s.box.setClipToPadding(false);
             g.addView(s.box, lp);
             Logx.i("reattach text " + g.getClass().getSimpleName());
         } catch (Throwable t) {
@@ -1454,43 +1529,125 @@ public final class IslandProcessHooks {
     }
 
     private static void hideVendorText(ViewGroup g, Slot mine) {
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View c = g.getChildAt(i);
-            if (c == null || c == mine.box) {
-                continue;
+        long now = SystemClock.elapsedRealtime();
+        int count = g.getChildCount();
+        // 视图树没变就不重复递归遍历；新挂载/换树时再隐藏一次。
+        boolean need = mine.hideChildCount != count || now - mine.hideAt > 2000L;
+        boolean leftSlot = isLeft(g);
+        if (need) {
+            mine.hideChildCount = count;
+            mine.hideAt = now;
+            for (int i = 0; i < count; i++) {
+                View c = g.getChildAt(i);
+                if (c == null || c == mine.box) {
+                    continue;
+                }
+                hideTextDeep(c, mine, leftSlot);
             }
-            String n = nameOf(c);
-            boolean isText = n.contains("TextView") || n.contains("TextSwitcher");
-            boolean isWave = n.contains("MusicWaveView");
-            if (isText) {
-                if (Config.sysFont()) {
-                    TextView src = findFontSource(c, 3);
-                    if (src != null) {
-                        Typeface tf = src.getTypeface();
-                        if (!mine.tfCaptured || mine.vendorTf != tf) {
-                            mine.vendorTf = tf;
-                            mine.tfCaptured = true;
-                            mine.topSig = Integer.MIN_VALUE;
-                            mine.botSig = Integer.MIN_VALUE;
-                        }
-                    }
+        }
+        if (need && Config.sysFont() && systemTf == null && !mine.tfCaptured) {
+            // 标题/歌手可能嵌在普通容器里，直接子级只有空文本的 IslandTextView，
+            // 这时再往整棵树里找一次带文字的普通 TextView。
+            TextView deep = findDeepText(g, mine.box, 7, true);
+            if (deep == null) {
+                deep = findDeepText(g, mine.box, 7, false);
+            }
+            if (deep != null) {
+                adoptFont(deep.getTypeface(), mine, leftSlot);
+            }
+        }
+    }
+
+    /** 递归隐藏原生文本：vivo 会把标题/歌手嵌在容器里，只处理直接子级会漏掉歌手行。 */
+    private static void hideTextDeep(View c, Slot mine, boolean leftSlot) {
+        if (c == null || c == mine.box) {
+            return;
+        }
+        String n = nameOf(c);
+        boolean isText = n.contains("TextView") || n.contains("TextSwitcher");
+        boolean isWave = n.contains("MusicWaveView");
+        if (isText) {
+            if (Config.sysFont()) {
+                TextView src = findFontSource(c, 3);
+                if (src != null) {
+                    adoptFont(src.getTypeface(), mine, leftSlot);
                 }
-                if (c.getAlpha() != 0f) {
-                    HIDDEN.put(c, c.getAlpha());
-                    c.setAlpha(0f);
+            }
+            if (c.getAlpha() != 0f) {
+                HIDDEN.put(c, c.getAlpha());
+                c.setAlpha(0f);
+            }
+            return;
+        }
+        if (isWave) {
+            if (Config.wave()) {
+                Float old = HIDDEN.remove(c);
+                if (old != null) {
+                    c.setAlpha(old);
                 }
-            } else if (isWave) {
-                if (Config.wave()) {
-                    Float old = HIDDEN.remove(c);
-                    if (old != null) {
-                        c.setAlpha(old);
-                    }
-                } else if (c.getAlpha() != 0f) {
-                    HIDDEN.put(c, c.getAlpha());
-                    c.setAlpha(0f);
+            } else if (c.getAlpha() != 0f) {
+                HIDDEN.put(c, c.getAlpha());
+                c.setAlpha(0f);
+            }
+            return;
+        }
+        if (c instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) c;
+            int count = vg.getChildCount();
+            for (int j = 0; j < count; j++) {
+                hideTextDeep(vg.getChildAt(j), mine, leftSlot);
+            }
+        }
+    }
+
+    /** 记录槽位字体；右栏捕获到的字体作为两栏统一基准。 */
+    private static void adoptFont(Typeface tf, Slot mine, boolean leftSlot) {
+        if (tf == null) {
+            return;
+        }
+        if (!leftSlot || systemTf == null) {
+            if (systemTf != tf) {
+                systemTf = tf;
+                fontGen++;
+                Dump.line("font base from " + (leftSlot ? "L" : "R"));
+            }
+        }
+        if (!mine.tfCaptured || mine.vendorTf != tf) {
+            mine.vendorTf = tf;
+            mine.tfCaptured = true;
+            mine.topSig = Integer.MIN_VALUE;
+            mine.botSig = Integer.MIN_VALUE;
+        }
+    }
+
+    private static TextView findDeepText(View v, View skip, int depth, boolean plainOnly) {
+        if (v == null || v == skip) {
+            return null;
+        }
+        if (v instanceof TextView) {
+            TextView tv = (TextView) v;
+            if (plainOnly) {
+                String n = nameOf(tv);
+                if (!n.equals("TextView") && !n.equals("android.widget.TextView")) {
+                    return null;
+                }
+            }
+            CharSequence cs = tv.getText();
+            if (cs != null && cs.length() > 0 && tv.getTypeface() != null) {
+                return tv;
+            }
+            return null;
+        }
+        if (depth > 0 && v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                TextView t = findDeepText(vg.getChildAt(i), skip, depth - 1, plainOnly);
+                if (t != null) {
+                    return t;
                 }
             }
         }
+        return null;
     }
 
     /** 找厂商文字控件的字体来源；不要求文字非空，空标题时也能先捕获字体。 */
@@ -1512,13 +1669,24 @@ public final class IslandProcessHooks {
 
     private static void restoreVendorText(ViewGroup g) {
         for (int i = 0; i < g.getChildCount(); i++) {
-            View c = g.getChildAt(i);
-            if (c == null) {
-                continue;
-            }
-            Float old = HIDDEN.remove(c);
-            if (old != null) {
-                c.setAlpha(old);
+            restoreTextDeep(g.getChildAt(i));
+        }
+    }
+
+    /** 递归恢复被隐藏的原生文本，包括嵌在容器里的标题/歌手。 */
+    private static void restoreTextDeep(View v) {
+        if (v == null) {
+            return;
+        }
+        Float old = HIDDEN.remove(v);
+        if (old != null) {
+            v.setAlpha(old);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            int count = g.getChildCount();
+            for (int i = 0; i < count; i++) {
+                restoreTextDeep(g.getChildAt(i));
             }
         }
     }

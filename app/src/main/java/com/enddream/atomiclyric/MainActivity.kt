@@ -722,6 +722,15 @@ private fun IslandPage(ui: UiState) {
                 onCheckedChange = { put(Config.KEY_WAVE, if (it) 1 else 0) },
                 title = "音乐波形",
             )
+            SwitchPreference(
+                checked = Config.offsetTarget() == 0,
+                onCheckedChange = { left ->
+                    put(Config.KEY_OFFSET_TARGET, if (left) 0 else 1)
+                    toast(context, if (left) "已切换到左栏" else "已切换到右栏")
+                },
+                title = "首字偏移作用于左栏",
+                summary = "当前：" + offsetTargetName() + "，打开后调左栏",
+            )
             SliderRow(
                 title = "首字偏移",
                 value = Config.leftInset().toFloat(),
@@ -730,34 +739,6 @@ private fun IslandPage(ui: UiState) {
                 defaultValue = 0f,
                 format = { it.toInt().toString() + "dp" },
             ) { putCfg(cr, Config.KEY_LEFT_INSET, it.toInt()) }
-        }
-
-        SmallTitle("位置微调")
-        Card {
-            SliderRow(
-                title = "左栏水平偏移",
-                value = Config.leftX().toFloat(),
-                range = -16f..24f,
-                steps = 40,
-                defaultValue = 0f,
-                format = { sign(it.toInt()) + "dp" },
-            ) { putCfg(cr, Config.KEY_LEFT_X, it.toInt()) }
-            SliderRow(
-                title = "左栏上下偏移",
-                value = Config.leftY().toFloat(),
-                range = -12f..12f,
-                steps = 24,
-                defaultValue = 0f,
-                format = { sign(it.toInt()) + "dp" },
-            ) { putCfg(cr, Config.KEY_LEFT_Y, it.toInt()) }
-            SliderRow(
-                title = "歌词两行间距",
-                value = Config.lineGap().toFloat(),
-                range = 0f..8f,
-                steps = 8,
-                defaultValue = 1f,
-                format = { it.toInt().toString() + "dp" },
-            ) { putCfg(cr, Config.KEY_LINE_GAP, it.toInt()) }
         }
 
         SmallTitle("文字样式")
@@ -807,7 +788,7 @@ private fun IslandPage(ui: UiState) {
                 checked = Config.sysFont(),
                 onCheckedChange = { put(Config.KEY_SYSFONT, if (it) 1 else 0) },
                 title = "跟随系统字体",
-                summary = "使用原子岛自身的系统字体（手机字体设置里换的字体）；关闭则固定无衬线字体",
+                summary = "跟随手机系统字体；关闭时用固定无衬线字体",
             )
         }
 
@@ -866,6 +847,9 @@ private fun IslandPage(ui: UiState) {
 private fun animList(): List<String> = listOf("无动效", "高效", "中等", "舒适")
 
 private fun animName(i: Int): String = animList().getOrElse(i) { "中等" }
+
+private fun offsetTargetName(): String =
+    if (Config.offsetTarget() == 1) "右栏" else "左栏"
 
 @Composable
 private fun SettingsPage(
@@ -1916,6 +1900,7 @@ private object CfgStore {
         } catch (_: Throwable) {
         }
         writeFile(key, value)
+        Config.invalidate()
     }
 
     private fun writeFile(key: String, value: Int) {

@@ -50,7 +50,8 @@ public class ModuleEntry extends XposedModule {
 
     private void install(String pkg, ClassLoader cl) {
         try {
-            Dump.line("VER CSGv6f5 pkg=" + pkg + " proc=" + processName() + " pid=" + android.os.Process.myPid());
+            Dump.line("VER " + BuildConfig.VERSION_NAME + " pkg=" + pkg
+                    + " proc=" + processName() + " pid=" + android.os.Process.myPid());
             if ("com.vivo.systemuiplugin".equals(pkg)) {
                 Logx.setChannel("i");
                 Logx.i("island process " + processName());
