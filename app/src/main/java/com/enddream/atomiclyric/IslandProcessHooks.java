@@ -2,6 +2,7 @@ package com.enddream.atomiclyric;
 
 import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.media.MediaMetadata;
@@ -10,6 +11,7 @@ import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -32,6 +34,7 @@ import java.util.WeakHashMap;
 import io.github.libxposed.api.XposedModule;
 
 public final class IslandProcessHooks {
+    private static final int KARAOKE_COLOR = 0xFFFF8A3D;
     private static final String WALKMAN = "BUSINESS_WALKMAN";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<ViewGroup, Slot> LEFT = new WeakHashMap<>();
@@ -67,6 +70,8 @@ public final class IslandProcessHooks {
         int settle;
         String lastTop = "";
         String lastBottom = "";
+        int karaokeN = -1;
+        int karaokeLine = -1;
         int topSig = Integer.MIN_VALUE;
         int botSig = Integer.MIN_VALUE;
         int fitTopW = -1;
@@ -77,6 +82,12 @@ public final class IslandProcessHooks {
         long animBotAt;
         long keyAt;
         boolean keyHit;
+        long karaokeAt;
+        boolean firstApply = true;
+        String pendingTop = "";
+        String pendingBottom = "";
+        boolean pendingScrollTop;
+        int scrollTarget = -1;
         Typeface vendorTf;
         boolean tfCaptured;
         int tfWeight = Integer.MIN_VALUE;
@@ -118,6 +129,7 @@ public final class IslandProcessHooks {
         hookAttachTemplates(m, cl);
         SuperLyricSource.install();
         MAIN.postDelayed(IslandProcessHooks::tick, 300);
+        MAIN.postDelayed(IslandProcessHooks::karaokeTick, 100);
     }
 
     private static void hookMedia(XposedModule m, ClassLoader cl) {
@@ -571,9 +583,16 @@ public final class IslandProcessHooks {
         if (marquee) {
             sig |= 1 << 12;
         }
+        if (marquee && Config.fadeEdge()) {
+            sig |= 1 << 15;
+        }
+        if (marquee && Config.karaoke()) {
+            sig |= 1 << 14;
+        }
         if (Config.sysFont()) {
             sig |= 1 << 13;
         }
+        sig ^= (Config.fadeLen() & 0x1F) << 26;
         sig ^= (fontGen & 0xFFFF) << 16;
         return sig;
     }
@@ -623,7 +642,31 @@ public final class IslandProcessHooks {
         if (changed) {
             tv.invalidate();
         }
-        if (marquee) {
+        if (marquee && Config.fadeEdge()) {
+            // 滚动歌词左右边缘淡出，避免文字在裁剪边界硬切。
+            if (!tv.isHorizontalFadingEdgeEnabled()) {
+                tv.setHorizontalFadingEdgeEnabled(true);
+            }
+            int fade = dp(tv.getContext(), Config.fadeLen());
+            if (tv.getHorizontalFadingEdgeLength() != fade) {
+                tv.setFadingEdgeLength(fade);
+            }
+            tv.setHorizontalScrollBarEnabled(false);
+        } else if (tv.isHorizontalFadingEdgeEnabled()) {
+            tv.setHorizontalFadingEdgeEnabled(false);
+        }
+        if (marquee && Config.karaoke()) {
+            // 逐字模式自己按已读位置滚动，不能让系统 marquee 每 16ms 被 setText 重置。
+            if (tv.getEllipsize() != null) {
+                tv.setEllipsize(null);
+                tv.setText(tv.getText());
+            }
+            tv.setHorizontallyScrolling(true);
+            if (tv.isSelected()) {
+                tv.setSelected(false);
+            }
+        } else if (marquee) {
+            // 普通滚动恢复系统 marquee，避免自定义滚动改变原来的手感。
             if (tv.getEllipsize() != TextUtils.TruncateAt.MARQUEE) {
                 tv.setEllipsize(TextUtils.TruncateAt.MARQUEE);
                 tv.setMarqueeRepeatLimit(-1);
@@ -1112,25 +1155,79 @@ public final class IslandProcessHooks {
                     s.botSig = botSig;
                     s.fitBotSig = Integer.MIN_VALUE;
                 }
-                boolean liveTop = !top.isEmpty() && karaokeIndex(top, true) >= 0;
-                if (!sameTop || liveTop) {
-                    s.top.setText(decorate(top, true));
-                    s.top.setSelected(scrollLine);
-                    if (!sameTop) {
+                applyRoleColors(s, isLeft(g));
+                boolean first = s.firstApply;
+                s.firstApply = false;
+                if (!sameTop) {
+                    boolean fade = Config.anim() == 4 && !first
+                            && !top.isEmpty() && !s.lastTop.isEmpty();
+                    if (fade) {
+                        s.pendingTop = top;
+                        s.pendingScrollTop = scrollLine && !Config.karaoke();
                         s.lastTop = top;
                         s.animTopAt = now;
-                        animate(s.top);
+                        fadeSwap(s, true);
+                    } else {
+                        if (s.top.isSelected()) {
+                            s.top.setSelected(false);
+                        }
+                        if (s.top.getScrollX() != 0) {
+                            s.top.scrollTo(0, 0);
+                        }
+                        s.top.setText(decorateAt(top, true, linePosition(), s.top.getCurrentTextColor()));
+                        if (first) {
+                            syncKaraoke(s, top);
+                            s.top.animate().cancel();
+                            s.top.setAlpha(1f);
+                            s.top.setTranslationY(0f);
+                            s.top.setScaleX(1f);
+                            s.top.setScaleY(1f);
+                        } else if (Config.karaoke()) {
+                            s.scrollTarget = -1;
+                            s.top.scrollTo(0, 0);
+                        }
+                        s.top.setSelected(scrollLine && !Config.karaoke());
+                        s.lastTop = top;
+                        if (!first) {
+                            s.karaokeN = -1;
+                            s.karaokeAt = 0L;
+                        }
+                        s.animTopAt = now;
+                        if (!first) {
+                            animate(s.top);
+                        }
                     }
+                } else if (!Config.karaoke() && s.karaokeN != -1) {
+                    s.top.setText(top);
+                    s.karaokeN = -1;
                 } else if (now - s.animTopAt > 320L && s.top.getAlpha() != 1f
                         && s.top.getVisibility() == View.VISIBLE) {
                     s.top.setAlpha(1f);
                 }
                 if (!sameBottom) {
-                    s.bottom.setText(decorate(bottom, false));
-                    s.lastBottom = bottom;
-                    s.bottom.setSelected(false);
-                    s.animBotAt = now;
-                    animate(s.bottom);
+                    boolean fade = Config.anim() == 4 && !first
+                            && !bottom.isEmpty() && !s.lastBottom.isEmpty();
+                    if (fade) {
+                        s.pendingBottom = bottom;
+                        s.lastBottom = bottom;
+                        s.bottom.setSelected(false);
+                        s.animBotAt = now;
+                        fadeSwap(s, false);
+                    } else {
+                        s.bottom.setText(decorateAt(bottom, false, linePosition(), s.bottom.getCurrentTextColor()));
+                        s.lastBottom = bottom;
+                        s.bottom.setSelected(false);
+                        s.animBotAt = now;
+                        if (first) {
+                            s.bottom.animate().cancel();
+                            s.bottom.setAlpha(1f);
+                            s.bottom.setTranslationY(0f);
+                            s.bottom.setScaleX(1f);
+                            s.bottom.setScaleY(1f);
+                        } else {
+                            animate(s.bottom);
+                        }
+                    }
                 } else if (now - s.animBotAt > 320L && s.bottom.getAlpha() != 1f
                         && s.bottom.getVisibility() == View.VISIBLE) {
                     s.bottom.setAlpha(1f);
@@ -1424,6 +1521,30 @@ public final class IslandProcessHooks {
         return LEFT.containsKey(g);
     }
 
+    private static int textColor(int configured) {
+        if (configured != 0) return configured;
+        return Config.color() == 1 ? 0xFFD0D0D0 : 0xFFFFFFFF;
+    }
+
+    private static int karaokeColor() {
+        return Config.karaokeColor() != 0 ? Config.karaokeColor() : KARAOKE_COLOR;
+    }
+
+    private static void applyRoleColors(Slot s, boolean left) {
+        int top;
+        int bottom;
+        if (left) {
+            boolean lyric = Config.leftMode() == 7;
+            top = textColor(lyric ? Config.lyricColor() : Config.titleColor());
+            bottom = textColor(lyric ? Config.lyricColor() : Config.artistColor());
+        } else {
+            top = textColor(Config.lyricColor());
+            bottom = textColor(Config.lyricColor());
+        }
+        if (s.top.getCurrentTextColor() != top) s.top.setTextColor(top);
+        if (s.bottom.getCurrentTextColor() != bottom) s.bottom.setTextColor(bottom);
+    }
+
     private static int boxWidthPx(ViewGroup g, Slot s, int lm, int rm) {
         int gw = g.getWidth();
         if (gw <= 0) {
@@ -1447,11 +1568,14 @@ public final class IslandProcessHooks {
     }
 
     private static int karaokeIndex(String text, boolean top) {
+        return karaokeIndex(text, top, linePosition());
+    }
+
+    private static int karaokeIndex(String text, boolean top, long pos) {
         if (text == null || !Config.karaoke() || !top) {
             return -1;
         }
         Lrc lrc = NowPlaying.lrc;
-        long pos = linePosition();
         if (lrc == null || pos <= 0) {
             return -1;
         }
@@ -1467,18 +1591,59 @@ public final class IslandProcessHooks {
     }
 
     private static CharSequence decorate(String text, boolean top) {
+        return decorateAt(text, top, linePosition(), 0xFFFFFFFF);
+    }
+
+    /**
+     * 逐字染色：已唱完的字直接变橙，正在唱的字按进度从原色渐变成橙色。
+     * 这样长音字不会等到词尾才突然上色，颜色变化也是连续的。
+     */
+    private static CharSequence decorateAt(String text, boolean top, long pos, int baseColor) {
         if (text == null) {
             return "";
         }
-        int i = karaokeIndex(text, top);
+        int i = karaokeIndex(text, top, pos);
         if (i < 0) {
             return text;
         }
-        Lrc lrc = NowPlaying.lrc;
-        long pos = linePosition();
-        Lrc.Line cur = lrc.lines[i];
+        Lrc.Line cur = NowPlaying.lrc.lines[i];
+        int kc = karaokeColor();
+        SpannableString sp = new SpannableString(text);
+        if (cur.words != null && cur.words.length > 0) {
+            for (Lrc.Word w : cur.words) {
+                int start = Math.max(0, w.startChar);
+                int end = Math.min(text.length(), w.endChar);
+                if (start >= end) {
+                    continue;
+                }
+                if (pos >= w.end) {
+                    sp.setSpan(new ForegroundColorSpan(kc), start, end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                } else if (pos >= w.start) {
+                    long dur = w.end - w.start;
+                    float r = dur <= 0L ? 1f : Math.max(0f, Math.min(1f,
+                            (pos - w.start) / (float) dur));
+                    int len = end - start;
+                    for (int k = 0; k < len; k++) {
+                        float cp = r * len - k;
+                        if (cp <= 0f) {
+                            break;
+                        }
+                        int color = cp >= 1f ? kc : blend(baseColor, kc, cp);
+                        sp.setSpan(new ForegroundColorSpan(color), start + k, start + k + 1,
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    break;
+                } else {
+                    break;
+                }
+            }
+            return sp;
+        }
+
         long start = cur.time;
-        long end = i + 1 < lrc.lines.length ? lrc.lines[i + 1].time : start + 4000L;
+        long end = i + 1 < NowPlaying.lrc.lines.length
+                ? NowPlaying.lrc.lines[i + 1].time : start + 4000L;
         if (end <= start) {
             end = start + 4000L;
         }
@@ -1489,12 +1654,297 @@ public final class IslandProcessHooks {
         if (ratio > 1f) {
             ratio = 1f;
         }
-        int n = (int) (text.length() * ratio);
-        SpannableString sp = new SpannableString(text);
-        if (n > 0 && n <= text.length()) {
-            sp.setSpan(new ForegroundColorSpan(0xFFFF8A3D), 0, n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        float fp = text.length() * ratio;
+        int full = (int) fp;
+        if (full > 0) {
+            sp.setSpan(new ForegroundColorSpan(kc), 0, Math.min(full, text.length()),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (full < text.length()) {
+            float cp = fp - full;
+            if (cp > 0f) {
+                int color = blend(baseColor, kc, cp);
+                sp.setSpan(new ForegroundColorSpan(color), full, full + 1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         return sp;
+    }
+
+    private static int blend(int from, int to, float t) {
+        if (t <= 0f) {
+            return from;
+        }
+        if (t >= 1f) {
+            return to;
+        }
+        int a = (int) (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
+        int r = (int) (Color.red(from) + (Color.red(to) - Color.red(from)) * t);
+        int g = (int) (Color.green(from) + (Color.green(to) - Color.green(from)) * t);
+        int b = (int) (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
+        return Color.argb(a, r, g, b);
+    }
+
+    private static int highlightCount(int lineIndex, String text, long pos) {
+        Lrc lrc = NowPlaying.lrc;
+        if (lrc == null || lineIndex < 0 || lineIndex >= lrc.lines.length) {
+            return 0;
+        }
+        Lrc.Line cur = lrc.lines[lineIndex];
+        if (cur.words != null) {
+            int n = 0;
+            for (Lrc.Word w : cur.words) {
+                if (pos < w.start) {
+                    break;
+                }
+                if (pos < w.end) {
+                    int len = w.endChar - w.startChar;
+                    long dur = w.end - w.start;
+                    if (len <= 0 || dur <= 0L) {
+                        n = w.endChar;
+                    } else {
+                        n = w.startChar + (int) (len * (pos - w.start) / (float) dur);
+                    }
+                    break;
+                }
+                n = w.endChar;
+            }
+            return Math.max(0, Math.min(n, text.length()));
+        }
+        long start = cur.time;
+        long end = lineIndex + 1 < lrc.lines.length ? lrc.lines[lineIndex + 1].time : start + 4000L;
+        if (end <= start) {
+            end = start + 4000L;
+        }
+        float ratio = (pos - start) / (float) (end - start);
+        if (ratio < 0f) {
+            ratio = 0f;
+        }
+        if (ratio > 1f) {
+            ratio = 1f;
+        }
+        return (int) (text.length() * ratio);
+    }
+
+    private static void karaokeTick() {
+        try {
+            karaokeRefresh();
+        } catch (Throwable ignored) {
+        }
+        MAIN.postDelayed(IslandProcessHooks::karaokeTick, Config.karaoke() ? 16L : 500L);
+    }
+
+    private static long lastKaraokeLog;
+
+    private static void karaokeRefresh() {
+        long now = SystemClock.elapsedRealtime();
+        if (!Config.karaoke()) {
+            if (now - lastKaraokeLog > 5000L) {
+                lastKaraokeLog = now;
+                Dump.line("KARAOKE off");
+            }
+            return;
+        }
+        if (NowPlaying.stateCode() != PlaybackState.STATE_PLAYING) {
+            if (now - lastKaraokeLog > 5000L) {
+                lastKaraokeLog = now;
+                Dump.line("KARAOKE wait state=" + NowPlaying.stateCode());
+            }
+            return;
+        }
+        Lrc lrc = NowPlaying.lrc;
+        if (lrc == null) {
+            return;
+        }
+        long pos = computeLinePosition();
+        if (pos <= 0L) {
+            return;
+        }
+        int i = lrc.indexAt(pos);
+        if (i < 0 || i >= lrc.lines.length) {
+            return;
+        }
+        Lrc.Line cur = lrc.lines[i];
+        if (cur.text == null || cur.text.isEmpty()) {
+            return;
+        }
+        int n = highlightCount(i, cur.text, pos);
+        boolean smooth = true;
+        if (now - lastKaraokeLog > 5000L) {
+            lastKaraokeLog = now;
+            Dump.line("KARAOKE on pos=" + pos + " i=" + i + " n=" + n
+                    + " words=" + (cur.words == null ? 0 : cur.words.length));
+        }
+        updateKaraoke(LEFT, cur.text, pos, n, smooth, i);
+        updateKaraoke(RIGHT, cur.text, pos, n, smooth, i);
+        stepScrolls();
+    }
+
+    /** 逐字首帧只负责把当前句文本/唱词状态铺好，滚动从行首开始，不做位置对齐。 */
+    private static void syncKaraoke(Slot s, String text) {
+        if (!Config.karaoke() || s == null || s.top == null || text == null || text.isEmpty()) {
+            return;
+        }
+        Lrc lrc = NowPlaying.lrc;
+        if (lrc == null) {
+            return;
+        }
+        long pos = linePosition();
+        int i = lrc.indexAt(pos);
+        if (i < 0 || i >= lrc.lines.length) {
+            return;
+        }
+        int n = highlightCount(i, text, pos);
+        s.karaokeLine = i;
+        s.karaokeN = n;
+        s.karaokeAt = SystemClock.elapsedRealtime();
+        s.top.setText(decorateAt(text, true, pos, s.top.getCurrentTextColor()));
+        if (Config.scroll() && !Config.fit()) {
+            s.scrollTarget = -1;
+            s.top.post(() -> s.top.scrollTo(0, 0));
+        }
+    }
+
+    private static void updateKaraoke(Map<ViewGroup, Slot> map, String text, long pos,
+                                      int n, boolean smooth, int lineIndex) {
+        long now = SystemClock.elapsedRealtime();
+        for (Slot s : map.values()) {
+            if (s.top == null || s.top.getVisibility() != View.VISIBLE
+                    || !text.equals(s.top.getText().toString())) {
+                continue;
+            }
+            if (smooth) {
+                // 长音字在词内慢慢染色，不能只在整数下标变化时才刷新。
+                // 16ms 一帧，慢歌长音也是连续渐变，不再一格一格跳。
+                if (now - s.karaokeAt < 16L) {
+                    continue;
+                }
+            } else if (s.karaokeN == n) {
+                continue;
+            }
+            // 换行时必须从行首开始，否则新歌词会继承上一行的横向滚动位置，
+            // 表现为先往回滚、再染色、再往前滚。只有同一行内才保留滚动位置。
+            boolean newLine = s.karaokeLine != lineIndex;
+            s.karaokeLine = lineIndex;
+            int oldN = newLine ? -1 : s.karaokeN;
+            s.karaokeAt = now;
+            s.karaokeN = n;
+            int keepScroll = newLine ? 0 : s.top.getScrollX();
+            if (newLine) {
+                s.scrollTarget = -1;
+            }
+            s.top.setText(decorateAt(text, true, pos, s.top.getCurrentTextColor()));
+            s.top.scrollTo(keepScroll, 0);
+            // 只有逐字颜色真正前进时才滚动，避免未染色就提前跟着时间跑。
+            if (n > oldN) {
+                scrollKaraoke(s, n, text);
+            }
+        }
+    }
+
+    private static void scrollKaraoke(Slot s, int n, String text) {
+        scrollKaraoke(s, n, text, false);
+    }
+
+    private static void scrollKaraoke(Slot s, int n, String text, boolean instant) {
+        if (!Config.scroll() || Config.fit() || s.top == null || text == null) {
+            return;
+        }
+        final int active = Math.max(0, Math.min(n, text.length()));
+        s.top.post(() -> {
+            try {
+                Layout layout = s.top.getLayout();
+                if (layout == null) {
+                    return;
+                }
+                int width = s.top.getWidth();
+                if (width <= 0) {
+                    return;
+                }
+                int max = Math.max(0, (int) layout.getLineWidth(0) - width);
+                int target = 0;
+                if (max > 0) {
+                    float x = active < text.length()
+                            ? layout.getPrimaryHorizontal(active)
+                            : layout.getLineRight(0);
+                    target = Math.max(0, Math.min(max, (int) (x - width * 0.4f)));
+                }
+                // 同一行内只向前滚，绝不因为目标位置计算变小而回滚。
+                int current = s.top.getScrollX();
+                if (target < current) target = current;
+                if (instant) {
+                    s.scrollTarget = -1;
+                    s.top.scrollTo(target, 0);
+                } else {
+                    s.scrollTarget = target;
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /** 每帧朝目标位置做阻尼跟随，避免每唱一个字就取消/重开一个 120ms 动画。 */
+    private static void stepScroll(Slot s) {
+        if (s == null || s.top == null || s.scrollTarget < 0) {
+            return;
+        }
+        if (!Config.scroll() || Config.fit()) {
+            s.scrollTarget = -1;
+            return;
+        }
+        int current = s.top.getScrollX();
+        int diff = s.scrollTarget - current;
+        if (diff == 0) {
+            s.scrollTarget = -1;
+            return;
+        }
+        int step = (int) (diff * 0.25f);
+        if (step == 0) step = diff > 0 ? 1 : -1;
+        s.top.scrollTo(current + step, 0);
+    }
+
+    private static void stepScrolls() {
+        for (Slot s : LEFT.values()) stepScroll(s);
+        for (Slot s : RIGHT.values()) stepScroll(s);
+    }
+
+
+    /** 淡出旧行，再淡入新行。换行时不直接 setText，避免旧行硬切。 */
+    private static void fadeSwap(Slot s, boolean top) {
+        TextView tv = top ? s.top : s.bottom;
+        if (tv == null) {
+            return;
+        }
+        tv.animate().cancel();
+        tv.setTranslationY(0f);
+        tv.setScaleX(1f);
+        tv.setScaleY(1f);
+        tv.animate().alpha(0f).setDuration(90L).withEndAction(() -> {
+            String pending = top ? s.pendingTop : s.pendingBottom;
+            if (top) {
+                s.pendingTop = "";
+            } else {
+                s.pendingBottom = "";
+            }
+            if (tv.isSelected()) {
+                tv.setSelected(false);
+            }
+            if (tv.getScrollX() != 0) {
+                tv.scrollTo(0, 0);
+            }
+            tv.setText(decorateAt(pending, top, linePosition(), tv.getCurrentTextColor()));
+            if (top) {
+                s.karaokeN = -1;
+                s.karaokeAt = 0L;
+                if (Config.karaoke()) {
+                    s.scrollTarget = -1;
+                tv.scrollTo(0, 0);
+                }
+                tv.setSelected(false);
+            }
+            tv.setAlpha(0f);
+            tv.animate().alpha(1f).setDuration(180L).start();
+        }).start();
     }
 
     private static void animate(TextView tv) {
@@ -1505,6 +1955,14 @@ public final class IslandProcessHooks {
             tv.setTranslationY(0f);
             tv.setScaleX(1f);
             tv.setScaleY(1f);
+            return;
+        }
+        if (anim == 4) {
+            tv.setTranslationY(0f);
+            tv.setScaleX(1f);
+            tv.setScaleY(1f);
+            tv.setAlpha(0f);
+            tv.animate().alpha(1f).setDuration(220L).start();
             return;
         }
         float dy = 0f;

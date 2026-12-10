@@ -209,18 +209,39 @@ object SuperLyricSource {
             val times = LongArray(src.size)
             val texts = arrayOfNulls<String>(src.size)
             val trans = arrayOfNulls<String>(src.size)
+            val words = arrayOfNulls<Array<Lrc.Word>>(src.size)
+            var withWords = 0
             for (i in src.indices) {
                 val line = src[i]
                 times[i] = line.start
                 texts[i] = line.text
                 trans[i] = line.translation
+                val ws = line.words
+                if (!ws.isNullOrEmpty()) {
+                    words[i] = Array(ws.size) { j ->
+                        val w = ws[j]
+                        Lrc.Word(w.text ?: "", w.start, w.end)
+                    }
+                    withWords++
+                }
             }
-            lrc = Lrc.fromLines(times, texts, trans) ?: return
+            lrc = Lrc.fromLines(times, texts, trans, words) ?: return
             cached = lrc
             lastId = id
             docTitle = doc.title ?: ""
             NowPlaying.lrc = lrc
-            Dump.lineForce("SL doc id=" + id + " n=" + src.size
+            var mapped = 0
+            var sample: Lrc.Word? = null
+            for (l in lrc.lines) {
+                if (l.words != null && l.words.isNotEmpty()) {
+                    mapped++
+                    if (sample == null) {
+                        sample = l.words[0]
+                    }
+                }
+            }
+            Dump.lineForce("SL doc id=" + id + " n=" + src.size + " words=" + withWords + "/" + src.size
+                + " mapped=" + mapped + " w0=[" + trim(sample?.text) + "]"
                 + " title=[" + trim(doc.title) + "] first=[" + trim(texts[0]) + "]")
             Logx.i("superlyric frame " + src.size + " lines id=" + id)
         }

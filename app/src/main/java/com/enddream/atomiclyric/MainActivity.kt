@@ -36,6 +36,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +65,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
@@ -681,6 +684,8 @@ private fun IslandPage(ui: UiState) {
     val context = LocalContext.current
     val cr = context.contentResolver
     var dialog by remember { mutableIntStateOf(0) }
+    var colorDialog by remember { mutableStateOf(false) }
+    var fadeDialog by remember { mutableStateOf(false) }
     fun put(key: String, value: Int) {
         try {
             putCfg(cr, key, value)
@@ -792,6 +797,15 @@ private fun IslandPage(ui: UiState) {
             )
         }
 
+        SmallTitle("颜色")
+        Card {
+            ArrowPreference(
+                title = "歌词 / 标题 / 艺术家颜色",
+                summary = "已读、未读歌词和标题、艺术家颜色",
+                onClick = { colorDialog = true },
+            )
+        }
+
         SmallTitle("滚动显示")
         Card {
             SwitchPreference(
@@ -799,6 +813,17 @@ private fun IslandPage(ui: UiState) {
                 onCheckedChange = { put(Config.KEY_SCROLL, if (it) 1 else 0) },
                 title = "歌词滚动",
                 summary = "关闭后超出部分直接裁掉",
+            )
+            FadeEdgePreference(
+                checked = Config.fadeEdge(),
+                onCheckedChange = { put(Config.KEY_FADE_EDGE, if (it) 1 else 0) },
+                onLongClick = { fadeDialog = true },
+            )
+            SwitchPreference(
+                checked = Config.karaoke(),
+                onCheckedChange = { put(Config.KEY_KARAOKE, if (it) 1 else 0) },
+                title = "逐字歌词",
+                summary = "按歌词源给出的每个字时间高亮；没有逐字数据时按整句均分",
             )
         }
 
@@ -842,9 +867,225 @@ private fun IslandPage(ui: UiState) {
             },
         )
     }
+    if (colorDialog) {
+        ColorEditor(
+            onDismiss = { colorDialog = false },
+            onPick = { key, argb ->
+                put(key, argb)
+                colorDialog = false
+            },
+        )
+    }
+    if (fadeDialog) {
+        FadeLenDialog(
+            onDismiss = { fadeDialog = false },
+            onSave = { dp ->
+                put(Config.KEY_FADE_LEN, dp)
+                fadeDialog = false
+            },
+        )
+    }
 }
 
-private fun animList(): List<String> = listOf("无动效", "高效", "中等", "舒适")
+@Composable
+private fun FadeEdgePreference(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(checked) {
+                detectTapGestures(
+                    onTap = { onCheckedChange(!checked) },
+                    onLongPress = { onLongClick() },
+                )
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("滚动边缘淡出", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "长按调整渐隐宽度 · 当前 ${Config.fadeLen()}dp",
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun FadeLenDialog(onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var v by remember { mutableIntStateOf(Config.fadeLen()) }
+    WindowDialog(show = true, title = "边缘渐隐宽度", onDismissRequest = onDismiss) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            SliderPreference(
+                value = v.toFloat(),
+                onValueChange = { v = it.toInt() },
+                title = "渐隐宽度",
+                valueText = "$v dp",
+                valueRange = 2f..30f,
+                steps = 0,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = { onSave(v) }) { Text("保存") }
+            }
+        }
+    }
+}
+
+private val colorPalette = intArrayOf(
+    0xFFFFFFFF.toInt(), 0xFFFF8A3D.toInt(), 0xFFFFD54F.toInt(), 0xFFFF5252.toInt(),
+    0xFFFF80AB.toInt(), 0xFFB388FF.toInt(), 0xFF448AFF.toInt(), 0xFF69F0AE.toInt(),
+)
+
+private fun colorHex(argb: Int): String = String.format("#%06X", argb and 0xFFFFFF)
+
+private fun parseColorHex(text: String): Int? {
+    val t = text.trim().removePrefix("#")
+    if (t.length != 6) return null
+    return try {
+        0xFF000000.toInt() or t.toLong(16).toInt()
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun colorKeyFor(tab: Int, read: Boolean): String = when (tab) {
+    0 -> if (read) Config.KEY_COLOR_KARAOKE else Config.KEY_COLOR_LYRIC
+    1 -> Config.KEY_COLOR_TITLE
+    else -> Config.KEY_COLOR_ARTIST
+}
+
+private fun colorValueFor(tab: Int, read: Boolean): Int {
+    val v = when (tab) {
+        0 -> if (read) Config.karaokeColor() else Config.lyricColor()
+        1 -> Config.titleColor()
+        else -> Config.artistColor()
+    }
+    if (v != 0) return v
+    return when {
+        tab == 0 && read -> 0xFFFF8A3D.toInt()
+        Config.color() == 1 -> 0xFFD0D0D0.toInt()
+        else -> 0xFFFFFFFF.toInt()
+    }
+}
+
+@Composable
+private fun ColorEditor(
+    onDismiss: () -> Unit,
+    onPick: (String, Int) -> Unit,
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    var read by remember { mutableStateOf(true) }
+    val colorKey = colorKeyFor(tab, read)
+    var argb by remember(colorKey) { mutableIntStateOf(colorValueFor(tab, read)) }
+    var hex by remember(colorKey) { mutableStateOf(colorHex(colorValueFor(tab, read))) }
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(argb, hsv)
+
+    fun setColor(c: Int) {
+        argb = c
+        hex = colorHex(c)
+    }
+
+    WindowDialog(show = true, title = "颜色", onDismissRequest = onDismiss) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "恢复默认",
+                    modifier = Modifier.clickable { onPick(colorKey, 0) }.padding(8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "取消",
+                    modifier = Modifier.clickable(onClick = onDismiss).padding(8.dp),
+                )
+                Text(
+                    "保存",
+                    modifier = Modifier.clickable { onPick(colorKey, argb) }.padding(8.dp),
+                    color = MiuixTheme.colorScheme.primary,
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SegmentButton("歌词", tab == 0, Modifier.weight(1f)) { tab = 0 }
+                SegmentButton("标题", tab == 1, Modifier.weight(1f)) { tab = 1 }
+                SegmentButton("艺术家", tab == 2, Modifier.weight(1f)) { tab = 2 }
+            }
+            if (tab == 0) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (read) "已读歌词" else "未读歌词",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 14.sp,
+                    )
+                    Switch(checked = read, onCheckedChange = { read = it })
+                }
+            }
+            key(tab, read) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .height(42.dp)
+                        .background(Color(argb), RoundedCornerShape(10.dp))
+                )
+                Text(
+                    "调色盘",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    fontSize = 12.sp,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    colorPalette.forEach { c ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(c))
+                                .clickable { setColor(c) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = hex,
+                    onValueChange = {
+                        hex = it
+                        parseColorHex(it)?.let { c -> argb = c }
+                    },
+                    label = { Text("颜色代码") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun animList(): List<String> = listOf("无动效", "高效", "中等", "舒适", "淡入淡出")
 
 private fun animName(i: Int): String = animList().getOrElse(i) { "中等" }
 
@@ -1327,11 +1568,22 @@ private fun RestartSheet(context: Context, onDismiss: () -> Unit) {
                     onClick = {
                         onDismiss()
                         Thread {
-                            if (plugin) RestartHelper.restartIsland()
+                            if (!RestartHelper.root()) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    toast(context, "ROOT 未授权，重启需要 ROOT")
+                                }
+                                return@Thread
+                            }
+                            val sb = StringBuilder()
+                            if (plugin) sb.append(RestartHelper.restartIsland())
                             if (music) {
                                 RestartHelper.installedMusicApps(context).forEach {
-                                    RestartHelper.restartPackage(it.split("|")[0])
+                                    sb.append(RestartHelper.restartPackage(it.split("|")[0]))
                                 }
+                            }
+                            val msg = sb.toString().trim().ifEmpty { "已发送重启命令" }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                toast(context, msg.take(220))
                             }
                         }.start()
                     },

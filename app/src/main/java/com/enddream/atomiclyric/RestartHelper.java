@@ -34,13 +34,19 @@ public final class RestartHelper {
 
     public static String restartIsland() {
         StringBuilder sb = new StringBuilder();
-        sb.append(exec("pkill -f " + ISLAND));
-        sb.append(exec("pkill -f com.vivo.systemuiplugin"));
+        // pkill -f 的模式本身会出现在 su 命令行里，用 [c] 让匹配串不命中自己。
+        sb.append(exec("pkill -9 -f '[c]om.vivo.systemuiplugin' || true"));
+        sb.append(exec("pkill -9 -f '[c]om.android.systemui:island' || true"));
+        sb.append(exec("pkill -9 -f '[c]om.vivo.systemuiplugin:island' || true"));
         return sb.toString().trim();
     }
 
     public static String restartPackage(String pkg) {
-        return exec("am force-stop " + pkg).trim();
+        String out = exec("am force-stop " + pkg).trim();
+        if (out.isEmpty()) {
+            out = exec("pkill -9 -f '[c]" + pkg.substring(1) + "' || true").trim();
+        }
+        return out;
     }
 
     public static List<String> installedMusicApps(Context ctx) {
@@ -62,7 +68,9 @@ public final class RestartHelper {
         StringBuilder sb = new StringBuilder();
         Process p = null;
         try {
-            p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+            ProcessBuilder pb = new ProcessBuilder("su", "-c", cmd);
+            pb.redirectErrorStream(true);
+            p = pb.start();
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line;
             while ((line = r.readLine()) != null) {

@@ -14,12 +14,18 @@ public final class Config {
     public static final String KEY_FONT = "atomiclyric_font_dp";
     public static final String KEY_SCALE = "atomiclyric_line_scale";
     public static final String KEY_SCROLL = "atomiclyric_scroll";
+    public static final String KEY_FADE_EDGE = "atomiclyric_fade_edge";
+    public static final String KEY_FADE_LEN = "atomiclyric_fade_len";
     public static final String KEY_FIT = "atomiclyric_fit";
     public static final String KEY_LOG_LEVEL = "atomiclyric_log_level";
     public static final String KEY_ALIVE = "atomiclyric_alive";
     public static final String KEY_MODE_VER = "atomiclyric_mode_ver";
     public static final String KEY_MODE = "atomiclyric_lyric_mode";
     public static final String KEY_COLOR = "atomiclyric_color";
+    public static final String KEY_COLOR_TITLE = "atomiclyric_color_title";
+    public static final String KEY_COLOR_ARTIST = "atomiclyric_color_artist";
+    public static final String KEY_COLOR_LYRIC = "atomiclyric_color_lyric";
+    public static final String KEY_COLOR_KARAOKE = "atomiclyric_color_karaoke";
     public static final String KEY_WEIGHT = "atomiclyric_weight";
     public static final String KEY_ITALIC = "atomiclyric_italic";
     public static final String KEY_KARAOKE = "atomiclyric_karaoke";
@@ -307,6 +313,14 @@ public final class Config {
         return getInt(KEY_SCROLL, 1) == 1;
     }
 
+    public static boolean fadeEdge() {
+        return getInt(KEY_FADE_EDGE, 1) == 1;
+    }
+
+    public static int fadeLen() {
+        return Math.max(2, Math.min(30, getInt(KEY_FADE_LEN, 2)));
+    }
+
     public static boolean fit() {
         return getInt(KEY_FIT, 0) == 1;
     }
@@ -321,6 +335,22 @@ public final class Config {
 
     public static int color() {
         return getInt(KEY_COLOR, 0);
+    }
+
+    public static int titleColor() {
+        return getInt(KEY_COLOR_TITLE, 0);
+    }
+
+    public static int artistColor() {
+        return getInt(KEY_COLOR_ARTIST, 0);
+    }
+
+    public static int lyricColor() {
+        return getInt(KEY_COLOR_LYRIC, 0);
+    }
+
+    public static int karaokeColor() {
+        return getInt(KEY_COLOR_KARAOKE, 0);
     }
 
     public static int weight() {
@@ -343,7 +373,7 @@ public final class Config {
     }
 
     public static int anim() {
-        return getInt(KEY_ANIM, 3);
+        return getInt(KEY_ANIM, 4);
     }
 
     public static int speed() {
