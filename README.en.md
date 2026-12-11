@@ -7,16 +7,24 @@
 > - Based on upstream 1.0.2. Fixes tracks showing the previous song's lyrics, lyrics stuck on the first line, and the island process being killed repeatedly. Adds title/artist/progress support for Kugou, Kugou Lite, NetEase Cloud Music and QQ Music.
 > - Upstream is no longer maintained. Downloads, issues and updates live in this fork.
 
-## Latest: 1.0.2-CSGv7
+## Latest: 1.0.2-CSGv11
 
-Download: [Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv7)
+Download: [Release v1.0.2-CSGv11](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv11) · [Changelog](CHANGELOG-CSGv10-CSGv11.md)
 
 ### Changes since upstream 1.0.2
 
-**Stability**
+**Fixes**
 
-- CSGv7: fixes "the island appears then disappears". Hooking `MediaController.getMetadata()/getPlaybackState()` and calling those same methods inside the callback caused infinite recursion and a `StackOverflowError` that killed the island process. A thread-local re-entry guard fixes it.
+- CSGv11: fixes per-word lyrics that kept slowly painting after the line was sung — lyric lines without per-word timing used the whole "this line to the next line" span (including long instrumental gaps) as the singing duration. The paint window is now estimated from the character count, and the rest of the line is completed once the last word ends. Also fixes the lyric layout glitching after the island collapses/expands.
+- CSGv8: fixes lyrics flickering on/off — some music apps (e.g. Kugou) have no stable mediaId but keep rewriting the metadata title (song name ↔ lyric line), and the old logic misread the title change as a track change and cleared the lyric document. Lyrics are now reset only when the mediaId really changes, and the same document is restored when re-sent.
+
+**Features**
+
+- CSGv10: per-word lyrics (SuperLyric per-character timeline, continuous gradient on held notes), custom colors for lyrics/title/artist (8-color palette and `#RRGGBB`), scroll edge fade (2–30dp), lyrics following the system font.
+- CSGv9: first-character offset can target left or right column; lyrics follow the system font with synthesized bold/italic; fewer dropped frames on scroll and track changes.
+- CSGv8: update check — every 6 hours the module checks GitHub Releases and offers the new APK with notes; the About page also has a manual check.
 - CSGv7: fixes missing lyrics in some music apps (QQ Music, Kugou and others). These apps write the current lyric line into the SuperLyric document title, which the module used to compare with the song name and then blank the lyrics on mismatch. A lyric-looking document title is no longer treated as proof of a stale track; the line is left blank for at most 3 seconds after a track change and then rendered normally, with a re-fetch when needed.
+- CSGv7: fixes "the island appears then disappears". Hooking `MediaController.getMetadata()/getPlaybackState()` and calling those same methods inside the callback caused infinite recursion and a `StackOverflowError` that killed the island process. A thread-local re-entry guard fixes it.
 - CSGv7: fixes the known QQ Music bug where a track change kept the previous song's lyrics and turned the title into a lyric line. The lyric document is now checked against the media metadata; on mismatch the old lyrics are cleared and re-fetched.
 
 **Lyrics correctness**
@@ -40,7 +48,7 @@ Download: [Release v1.0.2-CSGv7](https://github.com/bilibilicsg/Origin-AtomicLyr
 
 ### Install
 
-1. Install `OriginAtomicLyric-1.0.2-CSGv7.apk`.
+1. Install `OriginAtomicLyric-1.0.2-CSGv11.apk`.
 2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
 3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) too (use a CSGv2 build for Kugou/QQ title fixes).
 4. **Reboot the phone** so the island process loads the new module.
@@ -112,7 +120,7 @@ Click an image to view the original. Screenshots come from different devices and
 
 ## Quick start
 
-1. Install `OriginAtomicLyric-1.0.2-CSGv7.apk`.
+1. Install `OriginAtomicLyric-1.0.2-CSGv11.apk`.
 2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
 3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) in LSPosed.
 4. **Reboot the phone** (or tap the restart button on the home page to restart the island component).

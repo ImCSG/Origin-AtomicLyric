@@ -5,18 +5,22 @@
 > - 基于上游 1.0.2 接手维护：修复了切歌歌词残留、卡第一句、岛进程被反复杀死等问题，补上了酷狗/酷狗概念版/网易云/QQ音乐的歌名与进度适配。
 > - 上游已停止维护；下载、反馈与更新以本下游仓库为准。
 
-## 最新版本：1.0.2-CSGv8
+## 最新版本：1.0.2-CSGv11
 
-下载：[Release v1.0.2-CSGv8](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv8)
+下载：[Release v1.0.2-CSGv11](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv11) · [更新日志](CHANGELOG-CSGv10-CSGv11.md)
 
 ### 相对上游 1.0.2 的主要改动
 
 **新功能**
 
+- CSGv10：新增逐字歌词（接入 SuperLyric 逐字时间轴，长音连续渐变）、歌词/标题/艺术家颜色自定义（8 色调色盘与 `#RRGGBB` 代码）、滚动边缘淡出（2–30dp 可调）、歌词字体跟随系统。
+- CSGv9：首字偏移支持左栏/右栏切换；新增歌词字体跟随系统并用 Paint 合成斜体/加粗；减少滚动、切歌时的偶发掉帧。
 - CSGv8：新增检查更新——启动时每 6 小时自动检查一次 GitHub Release，有新版本会弹窗显示更新说明并可直接下载 APK；「关于」页也加了手动「检查更新」入口。
 
 **稳定性（重点）**
 
+- CSGv11：修复逐字歌词「唱完了还在慢慢染色」——没有逐字数据的歌词行原先把「本句到下一句」整段（含长间奏）当成演唱时长，字会一格一格慢慢染；现按字数估算填色窗口，并在最后一个逐字词唱完后整句补满。
+- CSGv11：修复原子岛收起/展开后歌词错位——等宿主布局完成再显示、边距每轮现算、隐藏文本不再挤占盒宽、位置读数锚定并对坏帧作废，新增 `LAYOUT`/`REJ` 诊断日志。
 - CSGv8：修复歌词忽隐忽现——部分音乐 App（如酷狗）没有稳定的 mediaId，却会反复改写元数据标题（歌名 ↔ 歌词行），旧逻辑把标题变化误判为换歌并清空歌词文档，导致右栏在「有歌词 / 空白」之间来回闪。现在只在 mediaId 真正变化时重置歌词，同一份歌词文档被重新下发时会自动恢复。
 - CSGv7：修复「原子岛显示一下就消失」——模块 hook `MediaController.getMetadata()/getPlaybackState()` 时在回调里再次调用这两个方法，触发无限递归，`StackOverflowError` 杀死原子岛进程。用线程级重入保护修掉后，原子岛进程可长期存活。
 - **CSGv7：修复部分音乐 App 不显示歌词**（QQ 音乐、酷狗等）——这些 App 会把当前歌词行写进 SuperLyric 文档标题，模块原先拿它和歌名比对，对不上就清空歌词。现在标题像歌词时不再作为串台依据；切歌后仅短暂留空 3 秒等待新歌词，随后正常显示，必要时重新取词。
@@ -43,7 +47,7 @@
 
 ### 安装
 
-1. 安装 `OriginAtomicLyric-1.0.2-CSGv7.apk`。
+1. 安装 `OriginAtomicLyric-1.0.2-CSGv11.apk`。
 2. LSPosed 启用模块，作用域已固定为 `com.vivo.systemuiplugin`。
 3. 同时启用 [SuperLyric](https://github.com/HChenX/SuperLyric)（酷狗/QQ 建议用带取词修复的 CSGv2 版）。
 4. **重启手机**，否则原子岛进程不会加载新模块；之后播放音乐即可。
@@ -121,7 +125,7 @@ Origin AtomicLyric 是面向 **vivo OriginOS 原子岛** 的 LSPosed 模块。�
 
 ## 使用教程
 
-1. 安装 `OriginAtomicLyric-1.0.2-CSGv7.apk`。
+1. 安装 `OriginAtomicLyric-1.0.2-CSGv11.apk`。
 2. 在 LSPosed 中启用模块。作用域已固定为 `com.vivo.systemuiplugin`，无需手动勾选。
 3. 在 LSPosed 中启用 [SuperLyric](https://github.com/HChenX/SuperLyric)。
 4. **重启手机**（或在应用主页右上角点「重启」重启原子岛组件）。
