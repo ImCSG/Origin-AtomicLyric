@@ -28,6 +28,7 @@ import android.widget.TextView;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -58,6 +59,18 @@ public final class IslandProcessHooks {
 
     private static final boolean NATIVE = false;
 
+    /** 上次检测到的挖孔位置（屏幕坐标）与直径。窗口重新挂载后 Insets 可能短暂为空，用旧值兜底。 */
+    private static int holeL;
+    private static int holeR;
+    private static int holeCut;
+    /** 每个「岛宽 + 偏移设置」下锚定过的左/右边距（px），避免每帧被动画中间态带跑。 */
+    private static final Map<Long, Integer> ANCHOR_L = new HashMap<>();
+    private static final Map<Long, Integer> ANCHOR_R = new HashMap<>();
+
+    private static long anchorKey(int gw, int li, int ri, int ot) {
+        return ((long) gw << 20) | ((long) (li & 0xFF) << 12)
+                | ((long) (ri & 0xFF) << 4) | (ot & 0xF);
+    }
     private static final ThreadLocal<Boolean> BUSY = new ThreadLocal<>();
 
     private static final class Slot {
@@ -65,9 +78,13 @@ public final class IslandProcessHooks {
         final TextView top;
         final TextView bottom;
         int width;
-        int lastGw;
-        int calW;
-        int settle;
+        /** 挖孔信息连续取不到的次数；超过几次后再按 2 秒缓存，避免每 300ms 反射。 */
+        int geoMiss;
+        int logW = -1;
+        int logLm = -1;
+        /** 刚重新挂到窗口上的那几帧，宿主还没量好兄弟视图；等一次布局完成再显示。 */
+        boolean awaitLayout;
+        long attachAt;
         String lastTop = "";
         String lastBottom = "";
         int karaokeN = -1;
@@ -100,6 +117,8 @@ public final class IslandProcessHooks {
         int geoRi = -1;
         int geoLm;
         int geoRm;
+        int geoPending = -1;
+        int geoStable;
         long geoAt;
         int hideChildCount = -1;
         long hideAt;
@@ -1110,6 +1129,11 @@ public final class IslandProcessHooks {
             if (g == null || s == null) {
                 continue;
             }
+            // 收起/展开会换掉视图树；旧树上的槽已经不在窗口上，继续给它排版只会算出
+            // gLeft=0 之类的垃圾几何，还可能把旧盒子留在那里。直接跳过。
+            if (!g.isAttachedToWindow()) {
+                continue;
+            }
             try {
                 boolean show = on && walkmanOf(g, s) && (!top.isEmpty() || !bottom.isEmpty());
                 long now = SystemClock.elapsedRealtime();
@@ -1138,6 +1162,21 @@ public final class IslandProcessHooks {
                         continue;
                     }
                     attach(g, s);
+                    // 原子岛收起再展开时视图树会重新挂载，此时兄弟视图还没量好，
+                    // 立即铺歌词会先按错误宽度/位置显示一下再跳回。等宿主完成布局再显示。
+                    s.awaitLayout = true;
+                    s.attachAt = now;
+                    s.box.setVisibility(View.INVISIBLE);
+                }
+                if (s.awaitLayout) {
+                    if ((g.isLaidOut() && g.getWidth() > 0 && now - s.attachAt > 30L)
+                            || now - s.attachAt > 1500L) {
+                        s.awaitLayout = false;
+                        s.box.setVisibility(View.VISIBLE);
+                    } else {
+                        MAIN.postDelayed(IslandProcessHooks::requestRefresh, 48L);
+                        continue;
+                    }
                 }
                 layoutBox(g, s);
                 boolean scrollLine = Config.scroll() && !Config.fit() && top.equals(currentLine());
@@ -1282,15 +1321,13 @@ public final class IslandProcessHooks {
         int li = Config.leftInset();
         int ri = Config.rightInset();
         int ot = Config.offsetTarget();
-        // 几何（挖孔、左右留白）只在尺寸/设置变化时重算，避免每 300ms 反射整棵视图树。
+        // 挖孔信息较贵（反射 + 遍历 Insets），按尺寸/设置变化缓存；位置很便宜，每轮都重测。
+        // 收起/展开时 gw 常常不变、只是整组平移，若把 lm/rm 一起缓存，算出的旧边距会
+        // 一直生效到下一次刷新（最多 2 秒），歌词盒就被推到挖孔右边、宽度被挤窄。
         if (s.geoAt == 0L || s.geoGw != gw || s.geoLi != li || s.geoRi != ri
                 || s.geoOt != ot || now - s.geoAt > 2000L) {
-            int lm = dp(ctx, 4);
-            int rm = dp(ctx, 6);
+            boolean geoKnown = false;
             try {
-                g.getLocationOnScreen(s.loc);
-                int gLeft = s.loc[0];
-                int gRight = s.loc[0] + gw;
                 int holeLeft = 0;
                 int holeRight = 0;
                 WindowInsets wi = g.getRootWindowInsets();
@@ -1304,63 +1341,135 @@ public final class IslandProcessHooks {
                 }
                 int cut = centerCutout(g);
                 if (cut > 0 || holeRight > holeLeft) {
-                    int cx = holeRight > holeLeft
-                            ? (holeLeft + holeRight) / 2
-                            : g.getResources().getDisplayMetrics().widthPixels / 2;
-                    int squareLeft = cx - cut / 2;
-                    int squareRight = cx + cut / 2;
-                    if (holeLeft > 0) {
-                        squareLeft = Math.min(squareLeft, holeLeft);
-                    }
-                    if (holeRight > holeLeft) {
-                        squareRight = Math.max(squareRight, holeRight);
-                    }
-                    if (isLeft(g)) {
-                        rm = Math.max(dp(ctx, 2), gRight - squareLeft + dp(ctx, 2));
-                    } else {
-                        lm = Math.max(dp(ctx, 2), squareRight - gLeft + dp(ctx, ri));
-                    }
+                    holeL = holeLeft;
+                    holeR = holeRight;
+                    holeCut = cut;
+                    geoKnown = true;
+                } else if (holeCut > 0 || holeR > holeL) {
+                    // 收起再展开 / 窗口重新挂载时 Insets 可能暂时为空：沿用上次挖孔。
+                    geoKnown = true;
                 }
             } catch (Throwable ignored) {
             }
-            if (ot == 0) {
-                // 首字偏移默认调左栏；打开开关后调右栏。
-                if (isLeft(g)) {
-                    lm += dp(ctx, li);
-                }
-            } else if (!isLeft(g)) {
-                lm += dp(ctx, li);
-            }
-            s.geoLm = lm;
-            s.geoRm = rm;
             s.geoGw = gw;
             s.geoLi = li;
             s.geoRi = ri;
             s.geoOt = ot;
-            s.geoAt = now;
-        }
-        int lm = s.geoLm;
-        int rm = s.geoRm;
-        boolean wrap = isLeft(g) && !Config.scroll();
-        int boxW = wrap ? ViewGroup.LayoutParams.WRAP_CONTENT : boxWidthPx(g, s, lm, rm);
-        if (!wrap) {
-            if (gw == s.lastGw) {
-                if (s.settle < 3) {
-                    s.settle++;
-                }
+            if (geoKnown) {
+                s.geoMiss = 0;
+                s.geoAt = now;
+            } else if (s.geoMiss < 5) {
+                s.geoMiss++;
+                s.geoAt = now - 1900L;
             } else {
-                s.lastGw = gw;
-                s.settle = 0;
-            }
-            if (s.calW <= 0) {
-                s.calW = boxW;
-            } else if (s.settle >= 2 && boxW > 0) {
-                s.calW = boxW;
-            }
-            if (s.calW > 0) {
-                boxW = s.calW;
+                s.geoAt = now;
             }
         }
+        int lm = dp(ctx, 4);
+        int rm = dp(ctx, 6);
+        if (holeCut > 0 || holeR > holeL) {
+            try {
+                g.getLocationOnScreen(s.loc);
+                int gLeft = s.loc[0];
+                int gRight = gLeft + gw;
+                int cx = holeR > holeL
+                        ? (holeL + holeR) / 2
+                        : g.getResources().getDisplayMetrics().widthPixels / 2;
+                int squareLeft = cx - holeCut / 2;
+                int squareRight = cx + holeCut / 2;
+                if (holeL > 0) {
+                    squareLeft = Math.min(squareLeft, holeL);
+                }
+                if (holeR > holeL) {
+                    squareRight = Math.max(squareRight, holeR);
+                }
+                int clm = dp(ctx, 4);
+                int crm = dp(ctx, 6);
+                if (isLeft(g)) {
+                    crm = Math.max(dp(ctx, 2), gRight - squareLeft + dp(ctx, 2));
+                } else {
+                    clm = Math.max(dp(ctx, 2), squareRight - gLeft + dp(ctx, ri));
+                    // 位置读数有 ±20 多 px 的噪声：读数偏低时 lm 会掉到 6px，歌词就贴到
+                    // 摄像头边上了。内边距本身表示“离挖孔右边至少留多少”，读到的间隙
+                    // 不该比它更小。
+                    clm = Math.max(clm, dp(ctx, Math.max(2, ri)));
+                }
+                boolean trusted = clm >= 0 && clm < gw && crm >= 0 && crm < gw;
+                if (trusted) {
+                    // 边距把盒子挤到不足岛宽三分之一，说明这一帧位置读数是动画中间态。
+                    int probe = boxWidthPx(g, s, clm, crm);
+                    if (gw >= dp(ctx, 80) && probe < Math.max(1, gw / 3)) {
+                        Dump.line("REJ " + (isLeft(g) ? "L" : "R") + " gw=" + gw
+                                + " lm=" + clm + " rm=" + crm + " w=" + probe);
+                        trusted = false;
+                    }
+                }
+                if (!trusted) {
+                    if (s.geoLm > 0 && s.geoRm > 0) {
+                        lm = s.geoLm;
+                        rm = s.geoRm;
+                    }
+                } else {
+                    // 岛在收起/展开、呼吸动画里会来回挪几 px～几十 px，每帧直接采纳会把
+                    // 歌词一路拖向摄像头。这里做锚定：同一岛宽/设置下复用锚点；只有连续
+                    // 三次读到同一个新位置，才认为岛真的挪了。
+                    int m = isLeft(g) ? crm : clm;
+                    Map<Long, Integer> memo = isLeft(g) ? ANCHOR_L : ANCHOR_R;
+                    long key = anchorKey(gw, li, ri, ot);
+                    Integer anchor = memo.get(key);
+                    if (anchor != null && Math.abs(m - anchor) <= dp(ctx, 1)) {
+                        memo.put(key, m);
+                        anchor = m;
+                        s.geoPending = -1;
+                        s.geoStable = 0;
+                    } else if (anchor == null || m == s.geoPending) {
+                        if (m == s.geoPending) {
+                            if (++s.geoStable >= 3) {
+                                memo.put(key, m);
+                                anchor = m;
+                                s.geoPending = -1;
+                                s.geoStable = 0;
+                            }
+                        } else {
+                            s.geoPending = m;
+                            s.geoStable = 1;
+                        }
+                    } else {
+                        s.geoPending = m;
+                        s.geoStable = 1;
+                    }
+                    int use = anchor != null ? anchor : m;
+                    if (isLeft(g)) {
+                        lm = clm;
+                        rm = use;
+                    } else {
+                        lm = use;
+                        rm = crm;
+                    }
+                    s.geoLm = lm;
+                    s.geoRm = rm;
+                }
+            } catch (Throwable ignored) {
+                if (s.geoLm > 0 && s.geoRm > 0) {
+                    lm = s.geoLm;
+                    rm = s.geoRm;
+                }
+            }
+        } else if (s.geoLm > 0 && s.geoRm > 0) {
+            lm = s.geoLm;
+            rm = s.geoRm;
+        }
+        if (ot == 0) {
+            // 首字偏移默认调左栏；打开开关后调右栏。
+            if (isLeft(g)) {
+                lm += dp(ctx, li);
+            }
+        } else if (!isLeft(g)) {
+            lm += dp(ctx, li);
+        }
+        boolean wrap = isLeft(g) && !Config.scroll();
+        int rawW = wrap ? ViewGroup.LayoutParams.WRAP_CONTENT : boxWidthPx(g, s, lm, rm);
+        int boxW = rawW > 0 ? rawW : 0;
         s.width = boxW > 0 ? boxW : Math.max(0, gw - lm - rm);
         boolean widthChanged = boxW > 0 && lp.width != boxW;
         if (lp.leftMargin != lm || lp.rightMargin != rm || widthChanged) {
@@ -1370,6 +1479,15 @@ public final class IslandProcessHooks {
                 lp.width = boxW;
             }
             s.box.setLayoutParams(lp);
+        }
+        if (!wrap && boxW > 0 && (s.logW != boxW || s.logLm != lm)) {
+            s.logW = boxW;
+            s.logLm = lm;
+            Dump.line("LAYOUT " + (isLeft(g) ? "L" : "R") + " gw=" + gw
+                    + " raw=" + rawW + " w=" + boxW
+                    + " lm=" + lm + " rm=" + rm + " fit=" + (int) s.top.getTextSize()
+                    + " at=" + (g.isAttachedToWindow() ? 1 : 0)
+                    + " kids=" + kidsSummary(g, s));
         }
         // 上下两行间距。
         ViewGroup.LayoutParams glp = s.bottom.getLayoutParams();
@@ -1457,6 +1575,36 @@ public final class IslandProcessHooks {
             attach(g, s);
         } catch (Throwable ignored) {
         }
+    }
+
+
+    /** 诊断用：列出宿主子视图的宽/透明度，定位盒宽被谁挤掉。 */
+    private static String kidsSummary(ViewGroup g, Slot s) {
+        StringBuilder b = new StringBuilder();
+        int n = Math.min(g.getChildCount(), 6);
+        for (int i = 0; i < n; i++) {
+            View c = g.getChildAt(i);
+            if (c == null) {
+                continue;
+            }
+            if (b.length() > 0) {
+                b.append(',');
+            }
+            if (c == s.box) {
+                b.append("BOX:");
+            } else {
+                b.append(nameOf(c).replace("Island", "").replace("View", ""));
+            }
+            b.append(c.getWidth()).append('/').append(c.getAlpha() == 0f ? 0 : 1);
+            ViewGroup.LayoutParams p = c.getLayoutParams();
+            if (p instanceof LinearLayout.LayoutParams) {
+                float wt = ((LinearLayout.LayoutParams) p).weight;
+                if (wt > 0) {
+                    b.append("w").append(wt);
+                }
+            }
+        }
+        return b.toString();
     }
 
     private static final Map<View, String> NAMES = new WeakHashMap<>();
@@ -1556,6 +1704,13 @@ public final class IslandProcessHooks {
             if (c == null || c == s.box || c.getVisibility() == View.GONE) {
                 continue;
             }
+            // 宿主歌词文本只是 alpha=0，仍然占着宽度。它们的宽度和我们的盒宽是
+            // 互相挤占的（weight 分配）：一旦某帧把盒算窄，兄弟文本就变宽，
+            // 下一帧依旧算窄，盒宽会被永久锁死，歌词就偏到右边去了。
+            // 它们不可见，不再计入占位，盒宽改由挖孔边距 + 波形宽度决定。
+            if (c.getAlpha() == 0f) {
+                continue;
+            }
             used += c.getWidth();
             ViewGroup.LayoutParams p = c.getLayoutParams();
             if (p instanceof LinearLayout.LayoutParams) {
@@ -1610,6 +1765,14 @@ public final class IslandProcessHooks {
         int kc = karaokeColor();
         SpannableString sp = new SpannableString(text);
         if (cur.words != null && cur.words.length > 0) {
+            long lastEnd = wordEnd(cur);
+            if (pos >= lastEnd) {
+                // 最后一个词都唱完了还停在词尾的话，剩下的字（词与词之间的空隙、
+                // 没被逐字数据覆盖的句尾）永远染不上；这里整句补满。
+                sp.setSpan(new ForegroundColorSpan(kc), 0, text.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                return sp;
+            }
             for (Lrc.Word w : cur.words) {
                 int start = Math.max(0, w.startChar);
                 int end = Math.min(text.length(), w.endChar);
@@ -1642,11 +1805,7 @@ public final class IslandProcessHooks {
         }
 
         long start = cur.time;
-        long end = i + 1 < NowPlaying.lrc.lines.length
-                ? NowPlaying.lrc.lines[i + 1].time : start + 4000L;
-        if (end <= start) {
-            end = start + 4000L;
-        }
+        long end = linePaintEnd(NowPlaying.lrc, i, text);
         float ratio = (pos - start) / (float) (end - start);
         if (ratio < 0f) {
             ratio = 0f;
@@ -1685,6 +1844,35 @@ public final class IslandProcessHooks {
         return Color.argb(a, r, g, b);
     }
 
+    /** 一句里最后一个逐字词的结束时间；没有逐字数据时返回 0。 */
+    private static long wordEnd(Lrc.Line line) {
+        long end = 0L;
+        if (line != null && line.words != null) {
+            for (Lrc.Word w : line.words) {
+                if (w.end > end) {
+                    end = w.end;
+                }
+            }
+        }
+        return end;
+    }
+
+    /**
+     * 没有逐字数据时，一句的填色窗口。不能把「到下一句之前」整段都当成演唱时长：
+     * 长间奏里字会一格一格慢慢染，唱完很久还在变色。这里按字数估一个合理时长，
+     * 再被下一句的时间截断。
+     */
+    private static long linePaintEnd(Lrc lrc, int i, String text) {
+        long start = lrc.lines[i].time;
+        long gap = i + 1 < lrc.lines.length ? lrc.lines[i + 1].time - start : 4000L;
+        if (gap <= 0L) {
+            gap = 4000L;
+        }
+        int len = text == null ? 1 : text.length();
+        long want = Math.max(1200L, 320L * len);
+        return start + Math.min(gap, want);
+    }
+
     private static int highlightCount(int lineIndex, String text, long pos) {
         Lrc lrc = NowPlaying.lrc;
         if (lrc == null || lineIndex < 0 || lineIndex >= lrc.lines.length) {
@@ -1692,6 +1880,10 @@ public final class IslandProcessHooks {
         }
         Lrc.Line cur = lrc.lines[lineIndex];
         if (cur.words != null) {
+            long lastEnd = wordEnd(cur);
+            if (pos >= lastEnd) {
+                return text == null ? 0 : text.length();
+            }
             int n = 0;
             for (Lrc.Word w : cur.words) {
                 if (pos < w.start) {
@@ -1712,10 +1904,7 @@ public final class IslandProcessHooks {
             return Math.max(0, Math.min(n, text.length()));
         }
         long start = cur.time;
-        long end = lineIndex + 1 < lrc.lines.length ? lrc.lines[lineIndex + 1].time : start + 4000L;
-        if (end <= start) {
-            end = start + 4000L;
-        }
+        long end = linePaintEnd(lrc, lineIndex, text);
         float ratio = (pos - start) / (float) (end - start);
         if (ratio < 0f) {
             ratio = 0f;
