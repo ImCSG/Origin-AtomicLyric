@@ -26,6 +26,7 @@ public final class WidgetLrc {
     private static volatile Method MGR_STATE;
     private static volatile long lastPub;
     private static volatile long lastQuery;
+    private static volatile long absentAt;
     private static volatile String last;
     private static volatile String line = "";
     private static volatile long lineAt;
@@ -171,7 +172,11 @@ public final class WidgetLrc {
                 Logx.d("widget pub title=" + title + " pos=" + pos + " state=" + state);
             }
         } catch (Throwable t) {
-            Logx.i("widget pub absent " + t);
+            long now = System.currentTimeMillis();
+            if (absentAt == 0L || now - absentAt > 300000L) {
+                absentAt = now;
+                Logx.i("widget pub absent " + t);
+            }
         }
     }
 

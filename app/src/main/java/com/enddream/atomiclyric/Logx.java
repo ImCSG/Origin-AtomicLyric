@@ -97,8 +97,17 @@ public final class Logx {
         write(E, msg + (t == null ? "" : " :: " + Log.getStackTraceString(t)));
     }
 
+    /** 诊断行：绕过日志等级过滤，保证关键信息一定能进导出文件。 */
+    public static void diag(String msg) {
+        write(I, msg, true);
+    }
+
     private static void write(int level, String msg) {
-        if (level < threshold()) {
+        write(level, msg, false);
+    }
+
+    private static void write(int level, String msg, boolean force) {
+        if (!force && level < threshold()) {
             return;
         }
         String line = System.currentTimeMillis() + "|" + levelChar(level) + "|" + msg + "\n";
@@ -154,6 +163,20 @@ public final class Logx {
             }
             Settings.Global.putLong(cr, "atomiclyric_log_seq_" + channel, s);
             Settings.Global.putString(cr, "atomiclyric_log_buf_" + channel, chunk);
+            // 环形保留最近约 6KB，导出时即使应用没在持续拉取也能拿到这段时间的诊断。
+            try {
+                String ring = Settings.Global.getString(cr, "atomiclyric_log_ring_" + channel);
+                String merged = (ring == null ? "" : ring) + chunk;
+                if (merged.length() > 6000) {
+                    merged = merged.substring(merged.length() - 6000);
+                    int nl = merged.indexOf('\n');
+                    if (nl > 0) {
+                        merged = merged.substring(nl + 1);
+                    }
+                }
+                Settings.Global.putString(cr, "atomiclyric_log_ring_" + channel, merged);
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable ignored) {
         }
     }

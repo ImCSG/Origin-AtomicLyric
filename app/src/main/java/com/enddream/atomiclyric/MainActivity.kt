@@ -201,6 +201,7 @@ class MainActivity : ComponentActivity() {
         UiPrefs.init(this)
         CfgStore.init(this)
         Logx.initApp(this)
+        Dump.init(this)
         if (checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -1228,6 +1229,7 @@ private fun setLogLevel(context: Context, level: Int) {
 }
 
 private fun buildAllLogs(context: Context): String = buildString {
+    pullModuleLog(context)
     appendLine("Origin AtomicLyric 日志")
     appendLine("时间：" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
     appendLine("应用版本：" + versionName(context))
@@ -1243,6 +1245,71 @@ private fun buildAllLogs(context: Context): String = buildString {
     appendLine("========== 模块日志 ==========")
     val mod = readLog(Logx.moduleFile(context), 2000)
     if (mod.isEmpty()) appendLine("无日志") else mod.forEach { appendLine(fmtFull(it)) }
+    appendLine()
+    appendLine("========== 模块日志（最近片段）==========")
+    appendLine(readRingLog(context))
+    appendLine()
+    appendLine("========== 布局诊断（diag.log）==========")
+    appendLine(buildDiagLog())
+}
+
+/** diag.log 的关键行（布局/滚动/逐字），让导出文件一眼能看出问题。 */
+private val DIAG_KEYS = arrayOf(
+    "LAYOUT", "REJ ", "KARAOKE", "SCROLL", "FIT ", "GEOM", "inject ", "dump fail",
+)
+
+/** 注入进程在 Settings 里留的最近日志片段；应用没持续拉日志时，靠它兜底。 */
+private fun readRingLog(context: Context): String {
+    val sb = StringBuilder()
+    for (ch in listOf("i", "w", "k")) {
+        val ring = try {
+            Settings.Global.getString(context.contentResolver, "atomiclyric_log_ring_$ch")
+        } catch (_: Throwable) {
+            null
+        }
+        if (ring.isNullOrEmpty()) {
+            continue
+        }
+        sb.appendLine("--- 通道 $ch ---")
+        sb.appendLine(ring.trimEnd())
+        sb.appendLine()
+    }
+    return if (sb.isEmpty()) "无（模块可能没在运行，或本次启动后还没触发过诊断）" else sb.toString()
+}
+
+private fun buildDiagLog(): String {
+    val files = Dump.files().filter { it.exists() && it.length() > 0 }
+    if (files.isEmpty()) {
+        return "无诊断文件\n" + Dump.files().joinToString("\n") { it.absolutePath + "（不存在）" }
+    }
+    val sb = StringBuilder()
+    files.forEach { f ->
+        sb.appendLine()
+        sb.appendLine("--- " + f.absolutePath + "（" + f.length() + " 字节，" +
+            SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(f.lastModified())) + " 最后写入）---")
+        val lines = try {
+            f.bufferedReader().use { r -> r.readLines() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (lines.isEmpty()) {
+            sb.appendLine("（读取失败）")
+            return@forEach
+        }
+        // 1) 关键行：取最近 120 条含关键词的
+        val keys = lines.asReversed().filter { row -> DIAG_KEYS.any { row.contains(it) } }.take(120)
+        sb.appendLine("[关键行 " + keys.size + " 条，新→旧]")
+        if (keys.isEmpty()) {
+            sb.appendLine("（无 LAYOUT/KARAOKE 等关键行；可能没触发过布局或诊断被限频）")
+        } else {
+            keys.forEach { sb.appendLine(it) }
+        }
+        // 2) 原始尾部，保留上下文
+        sb.appendLine()
+        sb.appendLine("[原始尾部 200 行]")
+        lines.takeLast(200).forEach { sb.appendLine(it) }
+    }
+    return sb.toString()
 }
 
 @Composable

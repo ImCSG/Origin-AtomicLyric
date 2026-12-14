@@ -7,14 +7,16 @@
 > - Based on upstream 1.0.2. Fixes tracks showing the previous song's lyrics, lyrics stuck on the first line, and the island process being killed repeatedly. Adds title/artist/progress support for Kugou, Kugou Lite, NetEase Cloud Music and QQ Music.
 > - Upstream is no longer maintained. Downloads, issues and updates live in this fork.
 
-## Latest: 1.0.2-CSGv11
+## Latest: 1.0.2-CSGv11.3
 
-Download: [Release v1.0.2-CSGv11](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv11) · [Changelog](CHANGELOG-CSGv10-CSGv11.md)
+Download: [Release v1.0.2-CSGv11.3](https://github.com/ImCSG/Origin-AtomicLyric/releases/tag/v1.0.2-CSGv11.3) · [Changelog](CHANGELOG-CSGv11.3.md)
 
 ### Changes since upstream 1.0.2
 
 **Fixes**
 
+- CSGv11.3: fixes per-word lyrics that do not scroll and only show an ellipsis on some devices — per-word mode now always scrolls horizontally and clears the ellipsis instead of being treated as a static line by the scroll/fit switches; `KARAOKE` diagnostics now include text/control width and scroll offset.
+- CSGv11.2: log export overhaul — diagnostics now write to the app's own writable directory, key diagnostics are mirrored into the module log with a ring buffer, and the export pulls the latest module log first and adds a layout-diagnostics section.
 - CSGv11: fixes per-word lyrics that kept slowly painting after the line was sung — lyric lines without per-word timing used the whole "this line to the next line" span (including long instrumental gaps) as the singing duration. The paint window is now estimated from the character count, and the rest of the line is completed once the last word ends. Also fixes the lyric layout glitching after the island collapses/expands.
 - CSGv8: fixes lyrics flickering on/off — some music apps (e.g. Kugou) have no stable mediaId but keep rewriting the metadata title (song name ↔ lyric line), and the old logic misread the title change as a track change and cleared the lyric document. Lyrics are now reset only when the mediaId really changes, and the same document is restored when re-sent.
 
@@ -48,7 +50,7 @@ Download: [Release v1.0.2-CSGv11](https://github.com/ImCSG/Origin-AtomicLyric/re
 
 ### Install
 
-1. Install `OriginAtomicLyric-1.0.2-CSGv11.apk`.
+1. Install `OriginAtomicLyric-1.0.2-CSGv11.3.apk`.
 2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
 3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) too (use a CSGv2 build for Kugou/QQ title fixes).
 4. **Reboot the phone** so the island process loads the new module.
@@ -120,7 +122,7 @@ Click an image to view the original. Screenshots come from different devices and
 
 ## Quick start
 
-1. Install `OriginAtomicLyric-1.0.2-CSGv11.apk`.
+1. Install `OriginAtomicLyric-1.0.2-CSGv11.3.apk`.
 2. Enable the module in LSPosed. Its scope is fixed to `com.vivo.systemuiplugin`.
 3. Enable [SuperLyric](https://github.com/HChenX/SuperLyric) in LSPosed.
 4. **Reboot the phone** (or tap the restart button on the home page to restart the island component).

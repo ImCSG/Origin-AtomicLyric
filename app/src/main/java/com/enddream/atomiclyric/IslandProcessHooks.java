@@ -82,6 +82,8 @@ public final class IslandProcessHooks {
         int geoMiss;
         int logW = -1;
         int logLm = -1;
+        /** 上次写 LAYOUT 诊断的时间（elapsedRealtime），用于定期补一条快照。 */
+        long logAt;
         /** 刚重新挂到窗口上的那几帧，宿主还没量好兄弟视图；等一次布局完成再显示。 */
         boolean awaitLayout;
         long attachAt;
@@ -408,6 +410,7 @@ public final class IslandProcessHooks {
             if (c0 != null) {
                 APP = c0.getApplicationContext() == null ? c0 : c0.getApplicationContext();
                 MetaBus.register(APP);
+                Dump.init(APP);
             }
             map.put(g, new Slot(null, null, null));
             Logx.i("native bind " + g.getClass().getSimpleName() + (left ? " left" : " right"));
@@ -417,6 +420,7 @@ public final class IslandProcessHooks {
         if (ctx != null) {
             APP = ctx.getApplicationContext() == null ? ctx : ctx.getApplicationContext();
             MetaBus.register(APP);
+            Dump.init(APP);
         }
         if (ctx == null || !(g instanceof LinearLayout)) {
             Dump.line("inject skip " + g.getClass().getSimpleName() + " ctx=" + (ctx != null)
@@ -1179,7 +1183,9 @@ public final class IslandProcessHooks {
                     }
                 }
                 layoutBox(g, s);
-                boolean scrollLine = Config.scroll() && !Config.fit() && top.equals(currentLine());
+                // 逐字模式下必须允许横向滚动：省略号会让长句永远滚不动（部分机型/宽度下
+                // 会退化成纯省略）。其余模式仍尊重「滚动歌词」与「自适应」开关。
+                boolean scrollLine = scrollAllowed() && (Config.karaoke() || top.equals(currentLine()));
                 int topSig = styleSig(Config.fontDp(), scrollLine);
                 int botSig = styleSig(Config.fontDp() * Config.lineScale(), false);
                 boolean sameTop = s.lastTop.equals(top);
@@ -1480,9 +1486,11 @@ public final class IslandProcessHooks {
             }
             s.box.setLayoutParams(lp);
         }
-        if (!wrap && boxW > 0 && (s.logW != boxW || s.logLm != lm)) {
+        if (!wrap && boxW > 0
+                && (s.logW != boxW || s.logLm != lm || now - s.logAt > 60000L)) {
             s.logW = boxW;
             s.logLm = lm;
+            s.logAt = now;
             Dump.line("LAYOUT " + (isLeft(g) ? "L" : "R") + " gw=" + gw
                     + " raw=" + rawW + " w=" + boxW
                     + " lm=" + lm + " rm=" + rm + " fit=" + (int) s.top.getTextSize()
@@ -1925,6 +1933,22 @@ public final class IslandProcessHooks {
 
     private static long lastKaraokeLog;
 
+    /** 逐字滚动诊断：右栏文本宽度/控件宽度/当前滚动/省略模式，判断是不是被挤成省略号。 */
+    private static String scrollState() {
+        for (Slot s : RIGHT.values()) {
+            if (s.top == null || s.top.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            Layout lay = s.top.getLayout();
+            int tw = lay == null ? 0 : (int) lay.getLineWidth(0);
+            return "scroll=" + (Config.scroll() ? 1 : 0) + " fit=" + (Config.fit() ? 1 : 0)
+                    + " tw=" + tw + " sw=" + s.top.getWidth() + " sx=" + s.top.getScrollX()
+                    + " ell=" + s.top.getEllipsize();
+        }
+        return "scroll=" + (Config.scroll() ? 1 : 0) + " fit=" + (Config.fit() ? 1 : 0)
+                + " tv=none";
+    }
+
     private static void karaokeRefresh() {
         long now = SystemClock.elapsedRealtime();
         if (!Config.karaoke()) {
@@ -1962,7 +1986,8 @@ public final class IslandProcessHooks {
         if (now - lastKaraokeLog > 5000L) {
             lastKaraokeLog = now;
             Dump.line("KARAOKE on pos=" + pos + " i=" + i + " n=" + n
-                    + " words=" + (cur.words == null ? 0 : cur.words.length));
+                    + " words=" + (cur.words == null ? 0 : cur.words.length)
+                    + " " + scrollState());
         }
         updateKaraoke(LEFT, cur.text, pos, n, smooth, i);
         updateKaraoke(RIGHT, cur.text, pos, n, smooth, i);
@@ -1988,7 +2013,7 @@ public final class IslandProcessHooks {
         s.karaokeN = n;
         s.karaokeAt = SystemClock.elapsedRealtime();
         s.top.setText(decorateAt(text, true, pos, s.top.getCurrentTextColor()));
-        if (Config.scroll() && !Config.fit()) {
+        if (scrollAllowed()) {
             s.scrollTarget = -1;
             s.top.post(() -> s.top.scrollTo(0, 0));
         }
@@ -2031,12 +2056,17 @@ public final class IslandProcessHooks {
         }
     }
 
+    /** 逐字模式强制滚动（否则长句只能省略）；其他模式按开关+自适应决定。 */
+    private static boolean scrollAllowed() {
+        return Config.karaoke() || (Config.scroll() && !Config.fit());
+    }
+
     private static void scrollKaraoke(Slot s, int n, String text) {
         scrollKaraoke(s, n, text, false);
     }
 
     private static void scrollKaraoke(Slot s, int n, String text, boolean instant) {
-        if (!Config.scroll() || Config.fit() || s.top == null || text == null) {
+        if (!scrollAllowed() || s.top == null || text == null) {
             return;
         }
         final int active = Math.max(0, Math.min(n, text.length()));
@@ -2077,7 +2107,7 @@ public final class IslandProcessHooks {
         if (s == null || s.top == null || s.scrollTarget < 0) {
             return;
         }
-        if (!Config.scroll() || Config.fit()) {
+        if (!scrollAllowed()) {
             s.scrollTarget = -1;
             return;
         }
