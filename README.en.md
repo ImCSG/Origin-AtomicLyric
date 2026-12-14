@@ -15,8 +15,8 @@ Download: [Release v1.0.2-CSGv11.3](https://github.com/ImCSG/Origin-AtomicLyric/
 
 **Fixes**
 
-- CSGv11.3: fixes per-word lyrics that do not scroll and only show an ellipsis on some devices — per-word mode now always scrolls horizontally and clears the ellipsis instead of being treated as a static line by the scroll/fit switches; `KARAOKE` diagnostics now include text/control width and scroll offset.
-- CSGv11.2: log export overhaul — diagnostics now write to the app's own writable directory, key diagnostics are mirrored into the module log with a ring buffer, and the export pulls the latest module log first and adds a layout-diagnostics section.
+- CSGv11.3: fixes per-word lyrics that show only an ellipsis without scrolling on some devices; per-word mode now always scrolls horizontally while non-per-word modes keep their existing switch behavior; log export and diagnostics improved.
+- CSGv11.2: log export improvements — diagnostics write to the app's own writable directory, key diagnostics are mirrored into the module log with a ring buffer, and the export adds a layout-diagnostics section.
 - CSGv11: fixes per-word lyrics that kept slowly painting after the line was sung — lyric lines without per-word timing used the whole "this line to the next line" span (including long instrumental gaps) as the singing duration. The paint window is now estimated from the character count, and the rest of the line is completed once the last word ends. Also fixes the lyric layout glitching after the island collapses/expands.
 - CSGv8: fixes lyrics flickering on/off — some music apps (e.g. Kugou) have no stable mediaId but keep rewriting the metadata title (song name ↔ lyric line), and the old logic misread the title change as a track change and cleared the lyric document. Lyrics are now reset only when the mediaId really changes, and the same document is restored when re-sent.
 
